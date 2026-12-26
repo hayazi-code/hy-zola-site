@@ -34,7 +34,7 @@ dialog.innerHTML=`
 <div id="s-reference-map" aria-label="Existing buildings, synchronized view" hidden></div>
 <div id="s-reference-label" class="s-compare-label" hidden>Existing conditions</div>
 <div id="s-proposal-label" class="s-compare-label" hidden>Hypothetical proposal · drag here to navigate both</div>
-<div class="s-camera" id="s-parcel-camera" role="group" aria-label="Camera controls"><button id="s-switch-lot" aria-pressed="false" disabled>Select lot</button><button id="s-home">Recenter</button><button id="s-plan">Top</button><button id="s-spin" aria-label="Rotate 45 degrees">↻ 45°</button><label>Tilt <input id="s-tilt" type="range" min="0" max="75" value="55"></label></div>
+<div class="s-camera" id="s-parcel-camera" role="group" aria-label="Camera controls"><button id="s-study-block">Study area</button><button id="s-switch-lot" aria-pressed="false" disabled>Select lot</button><button id="s-home">Recenter</button><button id="s-plan">Top</button><button id="s-spin" aria-label="Rotate 45 degrees">↻ 45°</button><label>Tilt <input id="s-tilt" type="range" min="0" max="75" value="55"></label></div>
 <div class="s-camera" id="s-neighborhood-camera" role="group" aria-label="Camera controls" hidden><button id="s-select-lot" aria-pressed="false" disabled>Select lot</button><button id="s-north">North up</button><button id="s-top">Top-down</button><button id="s-oblique">Oblique</button></div>
 <div class="s-info"><div id="s-ground-hint" role="status" hidden></div><div id="s-pick" role="status" hidden></div><div id="s-status" role="status">Loading 3D…</div></div></div>
 <div class="s-tools" id="s-tools">
@@ -161,7 +161,7 @@ ${Array.from({length:8},(_,i)=>{
  <small id="s-space-note"></small>
  </section>
 <details id="s-guide"><summary>ⓘ Layers &amp; calculations</summary>
-<p>Hover over a visible shape for its source and elevation. Colors and opacity affect appearance only. Small drawing gaps separate floors. Reported modeled heights use full floor dimensions above an assumed flat datum.</p>
+<p>Open the layer guide for sources and elevations. Colors and opacity affect appearance only. Small drawing gaps separate floors. Reported modeled heights use full floor dimensions above an assumed flat datum.</p>
 <p>FAR is floor area divided by lot area. District references give separate ceilings for each use. The combined ceiling uses the highest participating limit. Gross plates include space that might be excluded from legal zoning floor area. Yards, setbacks, coverage, whole stories, use caps and the chosen alternative can leave part of the target unfitted.</p>
 <p>Minimum and maximum base heights bound the setback level. The building height limit controls the roof above it. The model uses the last full floor before a setback unless alignment is feasible and applied. For a building without an upper setback, the base ends at the roof.</p>
 <div id="s-layer-guide"></div></details>
@@ -317,43 +317,6 @@ function showAnalysis(data){
   }
   return row;
  }));
-}
-function bindLayerHelp(m,signal){
- const popup=new maplibregl.Popup({closeButton:false,closeOnClick:false,maxWidth:'310px',className:'s-layer-help',offset:14});
- const priority=['mass','retail','industrial','facility','existing','existing-flat','edge','member-boundaries','lot','rear','unused','shell','width-lines','wide-band','estimated-band','city','neighborhood-buildings','missing-roof-height'];
- const clear=()=>popup.remove();
- m.on('mousemove',e=>{
-  if(signal.aborted||m.isMoving())return clear();
-  const layers=priority.filter(id=>m.getLayer(id)&&m.getLayoutProperty(id,'visibility')!=='none');
-  if(!layers.length)return clear();
-  let features;
-  try{features=m.queryRenderedFeatures(e.point,{layers});}catch{return clear()}
-  if(!features.length)return clear();
-  const root=document.createElement('div');
-  const seen=new Set();
-  // Prefer concrete building floors over the enclosing transparent shell.
-  const sorted=features.slice().sort((a,b)=>priority.indexOf(a.layer.id)-priority.indexOf(b.layer.id));
-  for(const f of sorted){
-   const id=f.layer.id,p=f.properties||{},help=layerHelp[id];
-   if(!help||seen.has(id)||seen.size>=2)continue;
-   seen.add(id);
-   const block=document.createElement('div'),heading=document.createElement('strong'),detail=document.createElement('p');
-   heading.textContent=help[0];detail.textContent=help[1];block.append(heading,detail);
-   if(Number.isFinite(+p.high)&&+p.high>0){
-    const ft=n=>(n/.3048).toFixed(1);
-    const metric=document.createElement('small');
-    metric.textContent=['mass','retail','industrial','facility','shell'].includes(id)?'Rendered elevation: '+ft(+p.low||0)+'–'+ft(+p.high)+' ft above assumed datum':'Reported roof height: '+ft(+p.high)+' ft';
-    block.append(metric);
-   }
-   if(id==='edge'&&p.name){const metric=document.createElement('small');metric.textContent=p.name+(p.width?' · '+p.width+' ft (candidate)':'');block.append(metric)}
-   root.append(block);
-  }
-  popup.setLngLat(e.lngLat).setDOMContent(root);
-  if(!popup.isOpen())popup.addTo(m);
- });
- m.on('movestart',clear);
- m.getCanvas().addEventListener('mouseleave',clear);
- signal.addEventListener('abort',()=>{clear();m.getCanvas().removeEventListener('mouseleave',clear)},{once:true});
 }
 const rowHelp={
  District:'Existing mapped district versus hypothetical proposed district.',
@@ -1312,6 +1275,7 @@ window.openStudy=async (lot,origin=null,members=[lot],replaceView=false,previous
   if(signal.aborted)return;
   const bounds=turf.bbox(lot);
   const span=turf.distance(bounds.slice(0,2),bounds.slice(2),{units:'feet'});
+  el('study-block').onclick=()=>window.openNeighborhood({camera:{center:turf.center(lot).geometry.coordinates,zoom:16.8,pitch:40},zoomOffset:-1,area:true},()=>{},true);
   const camera={center:turf.center(lot).geometry.coordinates,zoom:18,pitch:55,bearing:-28};
   function frame(){
    const view=el('map');
@@ -1345,7 +1309,7 @@ window.openStudy=async (lot,origin=null,members=[lot],replaceView=false,previous
    m.addLayer({id:'existing-flat',type:'fill',source:'existing',filter:['==',['get','high'],0],paint:{'fill-color':'#1962cf'}});
    try{
     const report=controls(m,lot);
-    bindLayerHelp(m,signal);
+
     bindGroundPicker(m,signal,el('switch-lot'),next=>{
      inspect(next);
      window.openStudy(next,origin,[next],true);
@@ -1616,7 +1580,7 @@ function enableNeighborhoodSelection(m,signal,view,returnToMap,zoomOffset){
  },{signal});
  signal.addEventListener('abort',cancel,{once:true});
  m.on('click',async e=>{
-  if(signal.aborted||ground())return;
+  if(signal.aborted||ground()||m.areaActive)return;
   cancel();
   const controller=new AbortController();
   pending=controller;
@@ -1625,7 +1589,7 @@ function enableNeighborhoodSelection(m,signal,view,returnToMap,zoomOffset){
    const hit=m.queryRenderedFeatures(e.point,{layers:['neighborhood-buildings','missing-roof-height']})[0];
    const feature=hit?{type:'Feature',geometry:hit.geometry,properties:hit.properties}:null;
    const lot=await resolveNeighborhoodLot(feature,e.lngLat,controller.signal);
-   if(!lot||controller.signal.aborted||signal.aborted)return;
+   if(!lot||controller.signal.aborted||signal.aborted||m.areaActive)return;
    select(lot);
   }catch(e){
    if(!controller.signal.aborted&&!signal.aborted)hint.textContent=e.message||'Unable to select this tax lot. Tap to retry.';
@@ -1634,6 +1598,223 @@ function enableNeighborhoodSelection(m,signal,view,returnToMap,zoomOffset){
  m.on('mouseenter','neighborhood-buildings',()=>{if(!ground())m.getCanvas().style.cursor='pointer'});
  m.on('mouseleave','neighborhood-buildings',()=>{if(!ground())m.getCanvas().style.cursor=''});
 }
+// Share the 2D editor's exact clipped lots and public GIS review. No second inventory.
+function areaEditor(m,signal,view){
+ const bridge=window.areaWorkspace;
+ if(!bridge)return;
+ const trigger=document.createElement('button'),panel=document.createElement('section');
+ trigger.id='az-open';trigger.textContent='Study area';trigger.setAttribute('aria-pressed','false');
+ el('neighborhood-camera').prepend(trigger);
+ panel.className='az-panel';panel.hidden=true;panel.setAttribute('aria-label','Area rezoning');
+ panel.innerHTML=`
+ <div class="az-row"><strong>Area rezoning</strong><button id="az-close" aria-label="Close area rezoning">×</button></div>
+ <div id="az-draw">
+ <small>Click the map to outline blocks. Drag to pan. Include whole lots for 3D massing.</small>
+ <output id="az-count"></output>
+ <div class="az-row"><button id="az-undo">Undo</button><button id="az-find" class="az-primary">Find lots</button></div>
+ <button id="az-reuse">Use current study</button>
+ </div>
+ <div id="az-tools" hidden>
+ <div class="az-row"><button id="az-before">Existing</button><button id="az-after">Proposed</button></div>
+ <div id="az-inventory"></div>
+ <label>Proposed district<select id="az-zone"></select></label>
+ <div class="az-row"><button class="az-primary" id="az-all">Apply to all</button><button id="az-brush" aria-pressed="false">Paint lots</button></div>
+ <small id="az-tip">For mixed zoning, choose another district and paint individual lots.</small>
+ <div class="az-row" id="az-group"><select id="az-source" aria-label="Group by reported district"></select><button id="az-assign">Apply to group</button></div>
+ <div id="az-key" class="az-key"></div>
+ <output id="az-report" aria-live="polite"></output>
+ <div class="az-row" id="az-exports" hidden><button id="az-csv">Export CSV</button><button id="az-geo">GeoJSON</button></div>
+ <div class="az-row"><button id="az-reset">Reset zoning</button><button id="az-new">Redraw</button></div>
+ <details><summary>Assumptions &amp; limits</summary><small>Illustrative full redevelopment on whole lots. Standard FAR without wide-street increases or bonuses. Residential use where supported, otherwise commercial or industrial. Generic insets approximate unresolved frontage and nonresidential sites. Check special rules, MIH, public sites and eligibility separately. Existing footprints without matching lot IDs may overlap. Mixed assignments stay in this session and are separate from 2D exports.</small></details>
+ </div>`;
+ el('map').parentElement.append(panel);
+ const ui=id=>panel.querySelector('#az-'+id),zone=ui('zone'),picker=el('select-lot');
+ const colors=['#7440bb','#008883','#d96a23','#396ac9','#b63571','#709429','#9c5336'];
+ const districts=[...new Set([...Object.keys(standardFAR),...HYZoning.districts,...Object.keys(HYZoning.manufacturingFAR)])];
+ for(const d of districts.sort((a,b)=>a.localeCompare(b,'en',{numeric:true})))zone.add(new Option(d,d));
+ zone.value='R7A';
+ const src=(id,features)=>m.getSource(id).setData(fc(features));
+ for(const id of ['az-outline','az-points','az-parcels','az-volumes'])m.addSource(id,{type:'geojson',data:fc([]),tolerance:0,maxzoom:20});
+ m.addLayer({id:'az-land',type:'fill',source:'az-parcels',paint:{'fill-color':['get','ink'],'fill-opacity':.31}});
+ m.addLayer({id:'az-edges',type:'line',source:'az-parcels',paint:{'line-color':['get','ink'],'line-width':1.6}});
+ m.addLayer({id:'az-outline',type:'line',source:'az-outline',paint:{'line-color':'#103d65','line-width':3}});
+ m.addLayer({id:'az-points',type:'circle',source:'az-points',paint:{'circle-radius':5,'circle-color':'#fff','circle-stroke-color':'#103d65','circle-stroke-width':2}});
+ extrusion(m,'az-volumes',['get','ink'],.97);
+ let points=[],study,painting=false,drawing=false,busy=false,version=0,lookup,after=false,cache=new Map();
+ const fmt=n=>Math.round(n).toLocaleString('en-US');
+ function original(exclude=[]){
+  for(const [id,op] of [['neighborhood-buildings','>'],['missing-roof-height','==']]){
+   const height=[op,['get','high'],0];
+   m.setFilter(id,exclude.length?['all',height,['!',['in',['to-string',['coalesce',['get','MAPPLUTO_BBL'],['get','BASE_BBL'],'']],['literal',exclude]]]]:height);
+  }
+ }
+ function clear(){
+  version++;original();
+  for(const id of ['az-outline','az-points','az-parcels','az-volumes'])src(id,[]);
+ }
+ function brush(on){
+  painting=on;ui('brush').setAttribute('aria-pressed',String(on));
+  ui('brush').textContent=on?'Done painting':'Paint lots';
+  ui('tip').textContent=on?'Click a whole lot to apply '+zone.value+'. Change the district to paint another group.':'For mixed zoning, choose another district and paint individual lots.';
+  m.getCanvas().style.cursor=on||drawing?'crosshair':'';
+ }
+ function outline(){
+  src('az-points',points.map(coordinates=>({type:'Feature',properties:{},geometry:{type:'Point',coordinates}})));
+  src('az-outline',points.length<2?[]:[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:points.length>2?[...points,points[0]]:points}}]);
+  ui('count').textContent=points.length+' corners · '+(points.length<3?'Add at least three':'Ready to find lots');
+  ui('find').disabled=points.length<3||busy;ui('undo').disabled=!points.length||busy;
+ }
+ function draw(){
+  clear();points=[];drawing=true;brush(false);ui('draw').hidden=false;ui('tools').hidden=true;
+  ui('reuse').hidden=!bridge.current;outline();
+ }
+ function frame(data){
+  const wide=m.getContainer().clientWidth>820;
+  m.fitBounds(turf.bbox(data.poly),{duration:0,pitch:42,maxZoom:19,padding:{left:40,top:105,right:wide?390:48,bottom:wide?60:Math.round(m.getContainer().clientHeight*.43)}});
+ }
+ function show(data){
+  clear();study=data;cache=new Map();drawing=false;brush(false);
+  ui('draw').hidden=true;ui('tools').hidden=false;
+  const chosen=document.getElementById('ac-zone')?.value;
+  if(chosen&&districts.includes(chosen))zone.value=chosen;
+  src('az-outline',[data.poly]);
+  const count=data.rows.filter(r=>r.part).length;
+  ui('inventory').textContent=fmt(data.rows.length-count)+' whole lots · '+fmt(count)+' partial excluded'+(data.partial||data.skipped?' · Incomplete inventory':'');
+  const groups=new Map();
+  for(const row of data.rows)if(!row.part){
+   const d=row.f.properties.ZoneDist1||'Unknown';
+   groups.set(d,(groups.get(d)||0)+1);
+  }
+  ui('source').replaceChildren();
+  for(const [d,n] of groups)ui('source').add(new Option(d+' · '+n+' lots',d));
+  ui('group').hidden=groups.size<2;
+  ui('all').disabled=ui('brush').disabled=!groups.size;
+  frame(data);render(data.plans.size>0);
+ }
+ function start(){
+  if(picker.getAttribute('aria-pressed')==='true')picker.click();
+  picker.disabled=true;m.areaActive=true;trigger.setAttribute('aria-pressed','true');panel.hidden=false;
+  el('pick').hidden=true;m.doubleClickZoom.disable();
+  if(bridge.current)show(bridge.current);else draw();
+ }
+ function stop(){
+  lookup?.abort();busy=false;drawing=false;brush(false);clear();panel.hidden=true;m.areaActive=false;
+  trigger.setAttribute('aria-pressed','false');picker.disabled=false;el('pick').hidden=false;m.doubleClickZoom.enable();
+ }
+ trigger.onclick=()=>panel.hidden?start():stop();
+ ui('close').onclick=stop;
+ ui('new').onclick=draw;ui('undo').onclick=()=>{points.pop();outline()};
+ ui('reuse').onclick=()=>show(bridge.current);
+ ui('find').onclick=async()=>{
+  if(busy||points.length<3)return;
+  busy=true;outline();ui('reuse').hidden=true;
+  ui('count').textContent='Checking tax lots and mapped zoning…';
+  const ac=lookup=new AbortController();
+  const data=await bridge.lookup(points,ac.signal);
+  if(signal.aborted||ac.signal.aborted)return;
+  busy=false;
+  if(data)show(data);
+  else{outline();ui('count').textContent=document.getElementById('area-message').textContent}
+ };
+ ui('before').onclick=()=>{brush(false);render(false)};
+ ui('after').onclick=()=>render(true);
+ ui('reset').onclick=()=>{study.plans.clear();brush(false);render(false)};
+ ui('assign').onclick=()=>{
+  for(const row of study.rows)if(!row.part&&(row.f.properties.ZoneDist1||'Unknown')===ui('source').value)study.plans.set(row.id,zone.value);
+  brush(false);render(true);
+ };
+ ui('all').onclick=()=>{
+  for(const row of study.rows)if(!row.part)study.plans.set(row.id,zone.value);
+  brush(false);render(true);
+ };
+ ui('brush').onclick=()=>{brush(!painting);if(painting&&!after)render(true)};
+ zone.onchange=()=>brush(painting);
+ m.on('click',e=>{
+  if(!m.areaActive||busy)return;
+  if(drawing){
+   if(!points.some(pt=>m.project(pt).dist(e.point)<4)){points.push(e.lngLat.toArray());outline()}
+  }else if(painting){
+   const hit=m.queryRenderedFeatures(e.point,{layers:['az-volumes','az-land']})[0];
+   const row=study.rows.find(r=>r.id===hit?.properties?.lot);
+   if(!row||row.part){ui('tip').textContent='Choose a fully enclosed lot. Amber edges are partial lots.';return}
+   study.plans.set(row.id,zone.value);brush(true);render(true);
+  }
+ });
+ async function render(proposed){
+  const rev=++version,data=study,t=window.turf;
+  ui('exports').hidden=true;
+  after=proposed;
+  data.colors??=new Map();
+  for(const key of ['before','after'])ui(key).setAttribute('aria-pressed',String((key==='after')===after));
+  const zones=new Map(),features=[],ids=[],faces=[];
+  let sf=0,generic=0,review=0,failed=0;
+  for(const r of data.rows){
+   const d=proposed&&data.plans.get(r.id);
+   if(d&&!data.colors.has(d))data.colors.set(d,colors[data.colors.size%colors.length]);
+   if(d&&!zones.has(d))zones.set(d,{color:data.colors.get(d),count:0});
+   if(d)zones.get(d).count++;
+   faces.push(t.feature(r.hit.geometry,{lot:r.id,ink:r.part?'#c87c0d':d?zones.get(d).color:'#167a86'}));
+  }
+  src('az-parcels',faces);
+  ui('key').replaceChildren();
+  for(const [d,v] of zones){
+   const key=document.createElement('span');key.style.borderColor=v.color;key.textContent=d+' × '+v.count;ui('key').append(key);
+  }
+  if(!proposed||!zones.size){
+   original();src('az-volumes',[]);
+   ui('report').textContent=proposed?'Apply a district to begin.':'Existing buildings · reported heights';
+   return;
+  }
+  const stale=()=>signal.aborted||rev!==version;
+  ui('report').textContent='Matching streets and fitting buildings…';
+  data.streets??=studyStreets(t,t.bbox(data.poly)).catch(()=>[]);
+  const streets=await data.streets;if(stale())return;
+  let n=0;
+  for(const r of data.rows){
+   const d=data.plans.get(r.id);if(!d||r.part)continue;
+   if(++n%8===0){
+    ui('report').textContent='Fitting lot '+n+' of '+data.plans.size+'…';
+    await new Promise(resolve=>setTimeout(resolve,0));if(stale())return;
+   }
+   const key=r.id+':'+d;
+   try{
+    if(!cache.has(key)){
+     const limits=districtLimits(d,'','no'),p=r.f.properties;
+     const size=p.LotArea>0?p.LotArea:r.whole*10.76391;
+     const far=limits?.residential||limits?.industrial||limits?.commercial;
+     if(!(far>0)||limits.mihMappingRequired){failed++;continue}
+     const mass=(limits.residential?HYZoning.frontageSite(t,r.f,limits,size,streets):null)??HYZoning.sketchSite(t,r.f,limits,size*far);
+     cache.set(key,mass);
+    }
+    const mass=cache.get(key);
+    if(!mass.length){failed++;continue}
+    if(!mass[0].properties.matched)generic++;
+    if(r.regulatory?.reason||!r.regulatory)review++;
+    ids.push(String(r.id));
+    for(const layer of mass){
+     sf+=layer.properties.sf;
+     features.push(t.feature(layer.geometry,{...layer.properties,ink:zones.get(d).color,lot:r.id,district:d}));
+    }
+   }catch{failed++}
+  }
+  if(stale())return;
+  original(ids);src('az-volumes',features);
+  const records=data.rows.map(r=>{
+   const d=data.plans.get(r.id),mass=d&&cache.get(r.id+':'+d);
+   return {bbl:r.id,reported_district:r.f.properties.ZoneDist1,proposed_district:d||'',
+    model:r.part?'Partial excluded':!d?'Existing':!mass?.length?'Unresolved':mass[0].properties.matched?'Frontage fit':'Generic sketch',
+    modeled_gross_sf:mass?.length?Math.round(mass.reduce((n,f)=>n+f.properties.sf,0)):null,
+    review:r.regulatory?.reason||(!r.regulatory?'Unchecked':''),incomplete_inventory:!!(data.partial||data.skipped)};
+  });
+  ui('csv').onclick=()=>studyDownload('csv',studyCSV(records),'text/csv;charset=utf-8');
+  ui('geo').onclick=()=>studyDownload('geojson',JSON.stringify(fc(data.rows.map((r,i)=>t.feature(r.hit.geometry,records[i])))),'application/geo+json');
+  ui('exports').hidden=false;
+  ui('report').textContent=fmt(sf)+' gross sf modeled · '+ids.length+' lots · '+generic+' generic sketches · '+review+' need review'+(failed?' · '+failed+' unresolved, kept existing':'');
+ }
+ signal.addEventListener('abort',()=>{lookup?.abort();panel.remove();trigger.remove()},{once:true});
+ if(view.area)start();
+}
+
 function showBuildout(m,scenario,signal){
  const {features,ids,bounds,label}=scenario;
  m.fitBounds(bounds,{padding:60,maxZoom:18.5,duration:0,pitch:48});
@@ -1691,10 +1872,13 @@ window.openNeighborhood=async(view,returnToMap,replaceView=false)=>{
    m.addLayer({id:'missing-roof-height',type:'fill',source:id,filter:['==',['get','high'],0],
     paint:{'fill-color':'#8069a0','fill-opacity':.45}});
    extrusion(m,id,'#8ca4bc',.94,['>',['get','high'],0]);
-   bindLayerHelp(m,signal);
+
    watchNeighborhood(m,signal);
    if(view.scenario)showBuildout(m,view.scenario,signal);
-   else enableNeighborhoodSelection(m,signal,view,returnToMap,zoomOffset);
+   else {
+    enableNeighborhoodSelection(m,signal,view,returnToMap,zoomOffset);
+    areaEditor(m,signal,view);
+   }
   });
  }catch(e){if(!signal.aborted)el('status').textContent='Unable to start 3D. Check WebGL and network access. '+e.message}
 };

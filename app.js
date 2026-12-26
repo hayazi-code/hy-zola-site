@@ -102,7 +102,7 @@ function createLayers(){
   layerGroups[key]=L.geoJSON(null,{
    style:layerStyles[key],
    onEachFeature:(f,l)=>{
-    if(key!=='lots')l.bindTooltip(safe(featureLabel(key,f.properties||{})),{sticky:!(key==='zoning'&&map.getZoom()>=15),permanent:key==='zoning'&&map.getZoom()>=15,direction:key==='zoning'?'center':'top',className:key==='zoning'?'zoning-label':'district-tip'});
+    if(key==='zoning'&&map.getZoom()>=15)l.bindTooltip(safe(featureLabel(key,f.properties||{})),{sticky:!(key==='zoning'&&map.getZoom()>=15),permanent:key==='zoning'&&map.getZoom()>=15,direction:key==='zoning'?'center':'top',className:key==='zoning'?'zoning-label':'district-tip'});
     if(key==='lots')l.on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent);showParcelPreview(f,e.latlng)});
     else l.on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent);inspectAt(e.latlng)});
    }
@@ -705,6 +705,7 @@ function bindControls(){
    const nextZoom=Math.round(zoom);
    if(!next.equals(map.getCenter())||nextZoom!==map.getZoom())map.setView(next,nextZoom,{animate:false});
   };
+  if(window.areaWorkspace?.current&&!DOM('area-panel').hidden)return window.areaWorkspace.open();
   // Use the highlighted feature even when only the quick preview is open.
   if(currentParcel&&HYGeo.validParcel(currentParcel)){
    return window.openStudy(currentParcel,{view,returnToMap});
@@ -877,8 +878,25 @@ function readStudy(t,file){
 function setupStudyArea(){
  const panel=DOM('area-panel'),msg=DOM('area-message'),results=DOM('area-results'),button=DOM('area-open');
  const root=map.getContainer(),layer=L.layerGroup().addTo(map);
- const pane=map.createPane('studyArea');pane.style.zIndex='480';pane.style.pointerEvents='none';
+ const pane=map.createPane('studyArea',map._rotatePane||map.getPane('mapPane'));pane.style.zIndex='480';pane.style.pointerEvents='none';
  const style={pane:'studyArea',interactive:false};
+ const launch=DOM('area3-launch');
+ const bridge=window.areaWorkspace={
+  current:null,
+  open(){
+   const c=map.getCenter();
+   window.openNeighborhood({camera:{center:[c.lng,c.lat],zoom:map.getZoom()-1,pitch:48},zoomOffset:-1,area:true},()=>{},true);
+  },
+  async lookup(coords,signal){
+   if(signal.aborted)return;
+   points=coords.map(([x,y])=>L.latLng(y,x));history=[];draft={};draw();
+   const cancel=()=>{if(mode==='loading')draw()};
+   signal.addEventListener('abort',cancel,{once:true});
+   try{await DOM('area-finish').onclick();return bridge.current}
+   finally{signal.removeEventListener('abort',cancel)}
+  }
+ };
+ launch.onclick=bridge.open;
  let draft={},points=[],mode='off',controller,library,history=[],resumeZoom=false;
  const fmt=n=>Math.round(n).toLocaleString('en-US');
  const fileStatus=DOM('file-status'),fileInput=DOM('study-file');
@@ -927,7 +945,7 @@ function setupStudyArea(){
  }
  function stop(){controller?.abort();controller=null}
  function draw(){
-  stop();enableFiles(false);fileStatus.textContent='';controls('draw');layer.clearLayers();results.replaceChildren();
+  bridge.current=null;launch.hidden=true;stop();enableFiles(false);fileStatus.textContent='';controls('draw');layer.clearLayers();results.replaceChildren();
   msg.textContent=points.length<3?'Tap the map to add corners · '+points.length+'/3 minimum. Use public sites only.':points.length+' corners · Drag to edit or tap to extend. Find lots sends the bounding rectangle to NYC parcel and zoning services.';
   if(points.length>1)(points.length>2?L.polygon:L.polyline)(points,{...style,color:'#174c85',weight:3,fillOpacity:.08}).addTo(layer);
   points.forEach((p,i)=>{
@@ -1004,6 +1022,9 @@ function setupStudyArea(){
  };
 
  function display({rows,poly,partial,skipped,sources,captured}){
+   bridge.current=rows.length?{rows,poly,partial,skipped,plans:new Map()}:null;
+   launch.hidden=!rows.length;
+   panel.scrollTop=0;
    const area=window.turf.area(poly);
    results.replaceChildren();enableFiles(false);
    controls('done');layer.clearLayers();

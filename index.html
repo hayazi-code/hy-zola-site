@@ -10,12 +10,12 @@
  <title>HY Zoning Explorer | NYC Zoning &amp; Land Use</title>
  <link rel="stylesheet" href="node_modules/leaflet/dist/leaflet.css">
  <link rel="stylesheet" href="node_modules/@tomickigrzegorz/leaflet-rotate/dist/leaflet-rotate.css">
- <link rel="stylesheet" href="styles.css?v=soft1">
- <link rel="stylesheet" href="study.css?v=parkway-1">
+ <link rel="stylesheet" href="styles.css?v=area041">
+ <link rel="stylesheet" href="study.css?v=area041">
 </head>
 <body>
 <header>
- <div class="brand"><strong>HY Zoning</strong><span id="build-badge" class="build-badge" title="Version of the application currently loaded in your browser">BETA 0.3.0</span><small>NYC Zoning &amp; Land Use Explorer · Independent public preview</small></div>
+ <div class="brand"><strong>HY Zoning</strong><span id="build-badge" class="build-badge" title="Version of the application currently loaded in your browser">BETA 0.4.0</span><small>NYC Zoning &amp; Land Use Explorer · Independent public preview</small></div>
  <div class="header-actions"><button id="desktop-menu-toggle" class="desktop-menu-toggle" type="button" aria-controls="mobile-sheet" aria-expanded="true" aria-label="Hide sidebar" title="Hide sidebar"><span id="desktop-menu-icon" aria-hidden="true">❯</span><span id="desktop-menu-label">Hide menu</span></button><button id="info-button" title="About this independent application">About &amp; data</button></div>
 </header>
 <main class="workspace">
@@ -25,6 +25,7 @@
    <header><strong>Study area</strong><button id="area-close" aria-label="Close study area">×</button></header>
    <div role="status" id="area-message"></div>
    <div id="area-tools"><button id="area-undo">Undo</button><button id="area-finish">Find lots</button><button id="area-edit">Edit</button><button id="area-clear">Clear</button></div>
+   <button id="area3-launch" hidden>Study this area in 3D ↗</button>
    <div id="study-files">
     <button id="study-open">Open Study</button><input id="study-file" type="file" accept=".json" hidden>
     <button id="study-save" disabled>Save Study</button>
@@ -122,11 +123,11 @@
 <script defer src="gis-network.js?v=clean-3"></script>
 <script defer src="geo-data.js?v=roof-1"></script>
 <script defer src="layer-explorer.js?v=validation-1"></script>
-<script defer src="app.js?v=front1"></script>
+<script defer src="app.js?v=area041"></script>
 <script defer src="desktop-menu.js?v=44"></script>
 <script defer src="mobile.js?v=22"></script>
 <script defer src="zoning.js?v=front1"></script>
 <script defer src="review.js?v=parkway-1"></script>
-<script defer src="study.js?v=front1"></script>
+<script defer src="study.js?v=area041"></script>
 </body>
 </html>
