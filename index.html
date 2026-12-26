@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta name="referrer" content="no-referrer">
+ <meta http-equiv="Content-Security-Policy" content="connect-src 'self' https://services5.arcgis.com https://services6.arcgis.com https://services.arcgis.com https://server.arcgisonline.com https://geosearch.planninglabs.nyc https://basemap.nationalmap.gov; img-src 'self' data: blob: https://basemap.nationalmap.gov https://server.arcgisonline.com; object-src 'none'; base-uri 'self'; form-action 'none'">
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+ <meta name="theme-color" content="#502c76">
+ <meta name="description" content="Independent New York City zoning, tax lot, and land use explorer using public GIS data.">
+ <title>HY Zoning Explorer | NYC Zoning &amp; Land Use</title>
+ <link rel="stylesheet" href="node_modules/leaflet/dist/leaflet.css">
+ <link rel="stylesheet" href="node_modules/@tomickigrzegorz/leaflet-rotate/dist/leaflet-rotate.css">
+ <link rel="stylesheet" href="styles.css?v=soft1">
+ <link rel="stylesheet" href="study.css?v=parkway-1">
+</head>
+<body>
+<header>
+ <div class="brand"><strong>HY Zoning</strong><span id="build-badge" class="build-badge" title="Version of the application currently loaded in your browser">BETA 0.3.0</span><small>NYC Zoning &amp; Land Use Explorer · Independent public preview</small></div>
+ <div class="header-actions"><button id="desktop-menu-toggle" class="desktop-menu-toggle" type="button" aria-controls="mobile-sheet" aria-expanded="true" aria-label="Hide sidebar" title="Hide sidebar"><span id="desktop-menu-icon" aria-hidden="true">❯</span><span id="desktop-menu-label">Hide menu</span></button><button id="info-button" title="About this independent application">About &amp; data</button></div>
+</header>
+<main class="workspace">
+ <div class="map-wrap">
+  <div id="map" aria-label="Interactive New York City zoning and tax lot map"></div>
+  <section id="area-panel" hidden aria-label="Study boundary">
+   <header><strong>Study area</strong><button id="area-close" aria-label="Close study area">×</button></header>
+   <div role="status" id="area-message"></div>
+   <div id="area-tools"><button id="area-undo">Undo</button><button id="area-finish">Find lots</button><button id="area-edit">Edit</button><button id="area-clear">Clear</button></div>
+   <div id="study-files">
+    <button id="study-open">Open Study</button><input id="study-file" type="file" accept=".json" hidden>
+    <button id="study-save" disabled>Save Study</button>
+    <button id="study-csv" disabled>CSV</button>
+    <select id="study-geometry" aria-label="GeoJSON geometry"><option value="hit">Clipped</option><option value="f">Whole lots</option></select>
+    <button id="study-geo" disabled>GeoJSON</button>
+   </div>
+   <small id="file-status" role="status"></small>
+   <div id="area-results"></div>
+  </section>
+  <div class="map-actions" role="group" aria-label="Map navigation">
+   <button id="neighborhood-view" type="button" aria-haspopup="dialog">3D View</button><span class="separator"></span>
+   <button id="area-open" aria-controls="area-panel" aria-expanded="false">Draw area</button>
+   <button id="home" title="Entire NYC">All NYC</button><span class="separator"></span>
+   <button id="goto-manhattan">Manhattan</button>
+   <button id="goto-bronx">Bronx</button>
+   <button id="goto-brooklyn">Brooklyn</button>
+   <button id="goto-queens">Queens</button>
+   <button id="goto-staten">Staten Island</button>
+  </div>
+  <div class="orientation-tools" role="group" aria-label="Map orientation controls">
+   <button id="orientation-toggle" type="button" aria-expanded="false" aria-controls="orientation-panel" aria-label="Map orientation options" title="Map orientation"><span aria-hidden="true">🧭</span></button>
+   <div id="orientation-panel" class="orientation-panel" hidden>
+    <div class="orientation-heading"><strong>Map orientation</strong><output id="orientation-bearing" for="orientation-angle">0°</output></div>
+    <label for="orientation-angle">Rotate manually</label>
+    <input id="orientation-angle" type="range" min="0" max="359" step="1" value="0">
+    <div class="orientation-actions">
+     <button id="orientation-north" type="button">↑ North up</button>
+     <button id="orientation-heading-toggle" type="button" aria-pressed="false">Follow compass</button>
+    </div>
+    <p id="orientation-message" role="status" aria-live="polite">Rotate with two fingers, or use the slider.</p>
+   </div>
+  </div>
+  <div class="geolocation-tools" role="group" aria-label="Your location on map">
+   <button id="locate-me" type="button" aria-label="Show my current location on the map" aria-pressed="false" title="Show my location (requires permission)"><span class="locate-glyph" aria-hidden="true">◎</span><span id="locate-me-label" class="visually-hidden">Locate me</span></button>
+   <button id="recenter-me" type="button" hidden title="Center map on your last known position" aria-label="Center map on my current position">⌖</button>
+  </div>
+  <div class="map-key" id="map-key" role="region" aria-label="Map legend">
+   <button id="map-key-toggle" class="map-key-toggle" type="button" aria-expanded="true" aria-controls="map-key-content" aria-label="Hide map legend"><span>Legend</span><span class="map-key-chevron" aria-hidden="true">⌃</span></button>
+   <div id="map-key-content">
+   <strong>Zoning districts</strong>
+   <div class="key-items">
+    <span><i class="key-swatch" style="background:#f7d88c"></i> Residential</span>
+    <span><i class="key-swatch" style="background:#eca3a6"></i> Commercial</span>
+    <span><i class="key-swatch" style="background:#b9a0cd"></i> Manufacturing</span>
+   </div>
+  </div></div>
+ </div>
+ <aside class="side-panel" id="mobile-sheet" aria-label="Search, zoning layers, and property information">
+  <div class="mobile-sheet-bar" id="mobile-sheet-bar">
+   <button id="mobile-sheet-toggle" class="mobile-sheet-handle" type="button" aria-label="Expand map controls" aria-expanded="false" aria-controls="mobile-sheet-body"><span class="mobile-grip"></span><span id="mobile-sheet-title">Explore NYC zoning</span><span class="mobile-chevron" aria-hidden="true">⌃</span></button>
+   <div class="mobile-quick-actions" role="group" aria-label="Mobile map tools">
+    <button type="button" id="mobile-search" aria-label="Open property search">⌕ <span>Search</span></button>
+    <button type="button" id="mobile-layers" aria-label="Open map layers">▤ <span>Layers</span></button>
+    <button type="button" id="mobile-close" aria-label="Close map controls">⌄ <span>Map</span></button>
+   </div>
+  </div>
+  <div class="mobile-sheet-body" id="mobile-sheet-body">
+  <div class="search-block">
+   <div class="eyebrow">Search NYC</div>
+   <div class="search-field">
+    <input id="search" type="search" placeholder="Address, place, or 10-digit BBL" role="combobox" aria-label="Search by address or BBL" aria-expanded="false" aria-controls="suggestions" aria-autocomplete="list" aria-describedby="search-help" autocomplete="off">
+    <button id="search-button" type="button">Search</button>
+    <div class="suggestions" id="suggestions" hidden role="listbox" aria-label="Address suggestions"></div>
+   </div>
+   <p class="search-help" id="search-help">Address, 10-digit BBL or borough-block-lot (3-123-45).</p>
+  </div>
+  <div class="side-scroll">
+   <div id="panel-explore" class="pane">
+    <section class="section property-section">
+     <h3>Property information</h3>
+     <div id="property-info" class="detail-placeholder">Click a lot on the map, or search for an address or BBL, to see its MapPLUTO attributes and zoning context.</div>
+    </section>
+    <section class="section catalog-section"><div id="layer-tree" aria-label="Map layer catalog"></div></section>
+   </div>
+   <div class="footer-note">Independent research tool. Data: <a target="_blank" rel="noopener" href="https://www.nyc.gov/content/planning/pages/resources/datasets">NYC Department of City Planning</a>. Check the <a target="_blank" rel="noopener" href="https://zr.planning.nyc.gov/">Zoning Resolution</a> for legally operative rules.</div>
+  </div>
+  <div id="status" class="status" role="status" aria-live="polite">Loading NYC map…</div>
+  </div>
+ </aside>
+</main>
+<dialog id="about-modal">
+ <h2>About HY Zoning Explorer</h2>
+ <p>An independent, public-data zoning and land-use explorer for New York City. It is not affiliated with, endorsed by, or a replacement for official NYC Planning determinations.</p>
+ <p>Hypothetical zoning scenarios illustrate possible development under selected assumptions. They do not indicate a pending application, planned development or government action.</p>
+ <p>This application uses live NYC Planning ArcGIS GIS services for zoning districts, tax lot polygons, commercial overlays, special districts, and MIH areas. Address search is supplied by NYC Planning GeoSearch. 2D and 3D streets use USGS The National Map.</p>
+ <p>Mapping libraries are installed locally. Live map tiles, search terms, and geographic queries are sent to external public-data services; do not use confidential locations in this preview. Hypothetical district selections are not transmitted by the application.</p>
+ 
+ <div class="network-health"><strong>GIS network performance</strong><p id="network-metrics" class="small-note">Loading diagnostics…</p><button type="button" id="clear-gis-cache" class="soft-button">Clear temporary map cache</button></div>
+ <div class="link-row"><a href="https://github.com/hayazi-code/hy-zola-site" target="_blank" rel="noopener">GitHub source</a><a href="https://zola.planning.nyc.gov/" target="_blank" rel="noopener">Official ZoLa</a></div>
+ <div style="text-align:right;margin-top:20px"><button id="about-close" class="primary">Close</button></div>
+</dialog>
+<script src="node_modules/leaflet/dist/leaflet.js"></script>
+<script src="node_modules/@tomickigrzegorz/leaflet-rotate/dist/leaflet-rotate.umd.min.js"></script>
+<script defer src="gis-network.js?v=clean-3"></script>
+<script defer src="geo-data.js?v=roof-1"></script>
+<script defer src="layer-explorer.js?v=validation-1"></script>
+<script defer src="app.js?v=front1"></script>
+<script defer src="desktop-menu.js?v=44"></script>
+<script defer src="mobile.js?v=22"></script>
+<script defer src="zoning.js?v=front1"></script>
+<script defer src="review.js?v=parkway-1"></script>
+<script defer src="study.js?v=front1"></script>
+</body>
+</html>
