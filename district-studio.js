@@ -62,10 +62,11 @@ function records(data){
   if(!limits){for(const r of rows){const p=r.f.properties,size=Number.isFinite(p.LotArea)&&p.LotArea>0?p.LotArea:r.whole*10.763910417,far=lowFAR[d]??null;out.push({bbl:String(r.id),mapped_district:p.ZoneDist1||'',proposed_district:d,lot_sf:size,standard_residential_far:far,standard_commercial_far:null,industrial_far:null,community_facility_far:null,residential_zfa_sf:far===null?null:far*size,commercial_zfa_sf:null,industrial_zfa_sf:null,facility_zfa_sf:null,mapped_residential_zfa_sf:null,delta_residential_zfa_sf:null,existing_building_sf:p.BldgArea??null,existing_units:p.UnitsRes??null,review:far===null?'Map only · district rules not implemented':'ZR §23-21 · standard FAR ceiling only; lot, dwelling and bulk rules unresolved'})}continue}
   const a=HYZoning.areaCapacity(rows,d,'','no');
   rows.forEach((r,i)=>{const v=a.lots[i],l=HYZoning.districtLimits(d,'','no'),p=r.f.properties;
-   const reason=[data.partial||data.skipped?'Incomplete inventory':'',!r.regulatory?'Mapped geography unchecked':'',v.reason,l.mihMappingRequired?'MIH mapping required':''].filter(Boolean).join(' | ');
+   const lowBase=!!r.regulatory&&!r.regulatory.reason&&v.reason==='Unsupported mapped district'&&Object.hasOwn(lowFAR,p.ZoneDist1)&&!HYZoning.overlayCodes(p).length?lowFAR[p.ZoneDist1]*v.size:null;
+   const reason=[data.partial||data.skipped?'Incomplete inventory':'',!r.regulatory?'Mapped geography unchecked':'',lowBase!==null?'Mapped low-density FAR only · lot/dwelling rules unresolved':v.reason,l.mihMappingRequired?'MIH mapping required':''].filter(Boolean).join(' | ');
    out.push({bbl:String(r.id),mapped_district:p.ZoneDist1||'',proposed_district:d,lot_sf:v.size,standard_residential_far:l.residential??null,standard_commercial_far:l.commercial??null,industrial_far:l.industrial??null,community_facility_far:l.facility??null,
     residential_zfa_sf:l.mihMappingRequired?null:(l.residential??0)*v.size,commercial_zfa_sf:l.mihMappingRequired?null:(l.commercial??0)*v.size,industrial_zfa_sf:l.mihMappingRequired?null:(l.industrial??0)*v.size,facility_zfa_sf:l.mihMappingRequired||l.facility==null?null:l.facility*v.size,
-    mapped_residential_zfa_sf:!r.regulatory||v.change.residential===null?null:v.base.residential*v.size,delta_residential_zfa_sf:!r.regulatory?null:v.change.residential,existing_building_sf:p.BldgArea??null,existing_units:p.UnitsRes??null,review:reason});
+    mapped_residential_zfa_sf:lowBase??(!r.regulatory||v.change.residential===null?null:v.base.residential*v.size),delta_residential_zfa_sf:lowBase!==null&&!l.mihMappingRequired?(l.residential??0)*v.size-lowBase:!r.regulatory?null:v.change.residential,existing_building_sf:p.BldgArea??null,existing_units:p.UnitsRes??null,review:reason});
   });
  }
  return out;
@@ -95,7 +96,7 @@ function mount({host,data,t,adapter,onChange,onSave,onOpen,onClose}){
  function stop(){setMode('');points=[];editing=-1;zone.value=s.zone}
  function act(ops){change(data,ops);stop();refresh(true)}
  function refresh(notify=false){
-  hits=derive(data,t);adapter.plans(data);
+  hits=derive(data,t);if(mode!=='draw')zone.value=s.zone;adapter.plans(data);
   $('.ds-count').textContent=data.plans.size.toLocaleString()+' assigned / '+data.rows.filter(r=>!r.part).length.toLocaleString()+' whole lots';
   btn('draw').disabled=s.ops.length>=1000;btn('paint').disabled=s.ops.length>=1000;btn('undo').disabled=!s.undo.length;btn('redo').disabled=!s.redo.length;btn('reset').disabled=!s.ops.length;btn('all').disabled=s.ops.length>=1000||!data.rows.some(r=>!r.part);btn('group').disabled=s.ops.length>=1000||!source.options.length;
   let group=new Map();for(const d of data.plans.values())group.set(d,(group.get(d)||0)+1);
@@ -111,7 +112,7 @@ function mount({host,data,t,adapter,onChange,onSave,onOpen,onClose}){
   const rows=records(data),total=rows.reduce((n,r)=>n+(r.residential_zfa_sf??0),0),reviews=rows.filter(r=>r.review).length,unknown=rows.filter(r=>r.residential_zfa_sf===null).length;
   const summary=$('.ds-summary');summary.replaceChildren();
   const main=document.createElement('strong');main.textContent=rows.length?fmt(total)+' sf residential ZFA ceiling'+(unknown?' (known lots only)':''):'Draw a district or choose Paint lots.';summary.append(main);
-  if(rows.length){const grid=document.createElement('div');grid.className='ds-metrics';for(const [key,label] of [['commercial_zfa_sf','Commercial'],['industrial_zfa_sf','Industrial'],['facility_zfa_sf','Community facility']]){const known=rows.filter(r=>r[key]!=null),el=document.createElement('div');el.textContent=label+' · '+(known.length?fmt(known.reduce((a,r)=>a+r[key],0))+' sf':'—');if(known.length!==rows.length)el.textContent+='*';grid.append(el)}summary.append(grid)}
+  if(rows.length){const grid=document.createElement('div');grid.className='ds-metrics';const comparable=rows.filter(r=>r.delta_residential_zfa_sf!==null);if(comparable.length){const n=comparable.reduce((sum,r)=>sum+r.delta_residential_zfa_sf,0),delta=document.createElement('strong');delta.className='ds-delta';delta.textContent=(n>=0?'+':'')+fmt(n)+' sf vs mapped · '+comparable.length+' comparable lots';grid.append(delta)}for(const [key,label] of [['commercial_zfa_sf','Commercial'],['industrial_zfa_sf','Industrial'],['facility_zfa_sf','Community facility']]){const known=rows.filter(r=>r[key]!=null),el=document.createElement('div');el.textContent=label+' · '+(known.length?fmt(known.reduce((a,r)=>a+r[key],0))+' sf':'—');if(known.length!==rows.length)el.textContent+='*';grid.append(el)}summary.append(grid)}
   const note=document.createElement('small');note.textContent=rows.length?reviews+' review flags · '+unknown+' unresolved residential ceiling · separate use ceilings, not additive; * incomplete'+(data.partial||data.skipped?' · Incomplete inventory':''):'Choose a district, then draw a polygon over the lots to assign.';summary.append(note);
   for(const a of ['csv','geo'])btn(a).disabled=!rows.length;btn('save').hidden=!onSave;
   if(notify)onChange?.();

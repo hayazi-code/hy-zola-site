@@ -1009,3 +1009,10 @@
 #area-panel:not(:has(.ds-legacy[open])) #study-save,#area-panel:not(:has(.ds-legacy[open])) #study-csv,#area-panel:not(:has(.ds-legacy[open])) #study-geometry,#area-panel:not(:has(.ds-legacy[open])) #study-geo{display:none}
 #area-panel:not(:has(.ds-legacy[open])) #study-files{display:flex}
 .ds-group{margin-top:8px}.ds-group summary{cursor:pointer;font-size:12px;color:#40586b;font-weight:650}.ds-source{width:55%;font:12px system-ui;height:34px;border:1px solid #c5d0dc;border-radius:6px;padding:4px}
+/* The legacy area-results rules make list buttons full-width; keep studio
+   edit/delete actions compact and the scenario toolbar consistently aligned. */
+#area-panel #area-results .ds-studio .ds-op button{width:auto;flex:0 0 auto;min-width:29px;border:1px solid #c5d0dc;text-align:center;padding:3px 7px!important}
+#area-panel #area-results .ds-studio .ds-op span{flex:1;min-width:0;white-space:normal}
+#area-panel #area-results .ds-studio button{border-left-width:1px;text-align:center}
+#area-panel #area-results .ds-studio button[hidden]{display:none!important}
+.ds-delta{font-size:12px!important;color:#285a61}

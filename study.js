@@ -1617,8 +1617,8 @@ function areaEditor(m,signal,view){
  <div id="az-tools" hidden>
  <div class="az-row ds-compare"><button id="az-before">Existing</button><button id="az-after">Proposed</button></div>
  <div id="az-inventory"></div>
- <div id="az-studio"></div>
  <output id="az-report" aria-live="polite"></output>
+ <div id="az-studio"></div>
  <button id="az-new">New study boundary</button>
  <details><summary>3D model limitations</summary><small>Illustrative full redevelopment of assigned whole lots. Frontage-matched residential fits use encoded FAR, height, setback and yard rules; unresolved frontage uses a generic inset sketch, not a legal envelope. Existing footprints may overlap if BBLs do not match. The 3D budget is capped to 350 assigned lots per view; the district plan and exports include all assigned lots.</small></details>
  </div>`;
@@ -1672,7 +1672,7 @@ function areaEditor(m,signal,view){
    draft(points,move){clearMarkers();src('az-draft',points.length<2?[]:[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:points.length>2?[...points,points[0]]:points}}]);
     for(const [i,p] of points.entries()){const corner=document.createElement('div');corner.className='ds-corner';const marker=new maplibregl.Marker({element:corner,draggable:true}).setLngLat(p).addTo(m);marker.on('dragend',()=>move(i,marker.getLngLat().toArray()));markers.push(marker)}
    },
-   plans(data){const faces=data.rows.map(r=>{const d=data.plans.get(r.id);return turf.feature(r.hit.geometry,{lot:r.id,ink:r.part?'#c87c0d':d?data.colors.get(d):'#167a86'})});src('az-parcels',faces);
+   plans(data){const faces=data.rows.map(r=>{const d=data.plans.get(r.id);return turf.feature(r.hit.geometry,{lot:r.id,ink:r.part?'#c87c0d':d?data.colors.get(d):'#8795a2'})});src('az-parcels',faces);
     src('az-shapes',HYDistrictStudio.state(data).ops.filter(op=>op.kind==='polygon').map(op=>turf.polygon([[...op.points,op.points[0]]],{ink:data.colors.get(op.zone)||'#505b6a'})))
    }
   };
@@ -1755,7 +1755,7 @@ function areaEditor(m,signal,view){
   }
   if(stale())return;
   original(ids);src('az-volumes',features);
-  ui('report').textContent=fmt(sf)+' gross sf modeled · '+ids.length+' lots · '+generic+' generic sketches · '+review+' mapped review'+(failed?' · '+failed+' unresolved, kept existing':'')+(omitted?' · '+omitted+' omitted from 3D for performance (included in export)':'');
+  ui('report').textContent=fmt(sf)+' gross sf modeled · '+ids.length+' lots · '+generic+' generic sketches · '+review+' mapped geography review'+(failed?' · '+failed+' unresolved, kept existing':'')+(omitted?' · '+omitted+' omitted from 3D for performance (included in export)':'');
  }
  signal.addEventListener('abort',()=>{lookup?.abort();studio?.destroy();clearMarkers();panel.remove();trigger.remove()},{once:true});
  if(view.area)start();
