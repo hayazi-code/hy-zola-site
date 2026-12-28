@@ -1206,7 +1206,7 @@ function sketchSite(t,f,limits,budget){
 }
 // Null means frontage is unresolved. An empty mass means the matched
 // constraints do not fit a floor and must never trigger a looser sketch.
-function frontageSite(t,f,limits,size,streets){
+function frontageSite(t,f,limits,size,streets,form='standard'){
  if(!streets.length||limits.low||f.geometry.type!=='Polygon')return null;
  const ring=t.cleanCoords(f).geometry.coordinates[0];
  const edges=ring.slice(1).map((b,i)=>[ring[i],b]).filter(e=>t.distance(...e,{units:'feet'})>=5);
@@ -1224,10 +1224,11 @@ function frontageSite(t,f,limits,size,streets){
  const yards=type==='through'?shallowThrough(layout.depth,false):type==='corner'?{low:0,high:0}:code;
  const [base,max]=limits.standard;
  const {model,area}=geometry(t);
- const result=model(f,edges[primary],{base,max,step:code.step,coverage:code.coverage,yard:yards.low,
-  high:yards.high,layout,far:limits.residential,floor:10,stories:Math.floor(max/10),wholeFloors:true},size);
+ const height=form==='low'?Math.max(limits.minBase,Math.floor(max*.7/10)*10):max;
+ const result=model(f,edges[primary],{base:Math.min(height,form==='podium'?Math.max(limits.minBase,Math.floor(base*.65/10)*10):base),max:height,step:code.step,coverage:Math.min(code.coverage,form==='slim'?.48:1),podium:form==='podium',yard:yards.low,
+  high:yards.high,layout,far:limits.residential,floor:10,stories:Math.floor(height/10),wholeFloors:true},size);
  for(const layer of result.mass)Object.assign(layer.properties,{sf:area(layer),matched:true,type,street:matches[primary].name,width:matches[primary].width,
-  step:code.step,base,yard:yards.low,upperYard:yards.high,stories:result.count});
+  step:code.step,base,roof:result.height,wall:result.wall,yard:yards.low,upperYard:yards.high,stories:result.count});
  return result.mass;
 }
 return {capacityTrace,frontageSite,sketchSite,screenHousing,areaRegulatory,areaInventory,areaCapacity,parkwayReview,overlayCodes,towerEligible,opFacilityRule,scenarioMetrics,districts,manufacturingFAR,nonResidentialBulk,skySetback,geometry,standardFAR,legacyQH,districtLimits,lotInfo,rules,mixedFacilityLimit,streetMatch,frontageLayout,ceiling,transitionBands,shallowThrough,regulatoryBounds,enforceBounds,validBase,regulatoryBlockers,previewStatus,distanceBandLimits,facilityCoverage};
