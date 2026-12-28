@@ -873,7 +873,9 @@ function readStudy(t,file){
  const audits=HYZoning.areaRegulatory(t,rows,clean);
  rows.forEach((r,i)=>r.regulatory=audits[i]);
  HYZoning.areaCapacity(rows,draft.zone,draft.overlay,draft.band);
- return {rows,poly,draft,sources:clean,partial,skipped,captured};
+ const data={rows,poly,draft,sources:clean,partial,skipped,captured};
+ if(file.scenario)HYDistrictStudio.restore(data,file.scenario,t);
+ return data;
 }
 function setupStudyArea(){
  const panel=DOM('area-panel'),msg=DOM('area-message'),results=DOM('area-results'),button=DOM('area-open');
@@ -883,9 +885,11 @@ function setupStudyArea(){
  const launch=DOM('area3-launch');
  const bridge=window.areaWorkspace={
   current:null,
+  refresh(){studio?.refresh()},
+  save(){if(bridge.current)saveScenario(bridge.current)},
   open(){
-   const c=map.getCenter();
-   window.openNeighborhood({camera:{center:[c.lng,c.lat],zoom:map.getZoom()-1,pitch:48},zoomOffset:-1,area:true},()=>{},true);
+   studio?.pause();const c=map.getCenter();
+   window.openNeighborhood({camera:{center:[c.lng,c.lat],zoom:map.getZoom()-1,pitch:48},zoomOffset:-1,area:true},({center,zoom})=>map.setView([center[1],center[0]],Math.round(zoom),{animate:false}),true);
   },
   async lookup(coords,signal){
    if(signal.aborted)return;
@@ -897,7 +901,7 @@ function setupStudyArea(){
   }
  };
  launch.onclick=bridge.open;
- let draft={},points=[],mode='off',controller,library,history=[],resumeZoom=false;
+ let draft={},points=[],mode='off',controller,library,history=[],resumeZoom=false,studio;
  const fmt=n=>Math.round(n).toLocaleString('en-US');
  const fileStatus=DOM('file-status'),fileInput=DOM('study-file');
  function enableFiles(enabled){
@@ -936,7 +940,7 @@ function setupStudyArea(){
   root.classList.toggle('area-drawing',drawing);
   panel.hidden=mode==='off';
   button.setAttribute('aria-expanded',String(!panel.hidden));
-  button.textContent=panel.hidden&&points.length?'Show area':panel.hidden?'Draw area':'Hide area';
+  button.textContent=panel.hidden&&points.length?'Show area':panel.hidden?'Draw study':'Hide study';
   DOM('area-undo').hidden=DOM('area-finish').hidden=!drawing;
   DOM('area-edit').hidden=drawing;
   DOM('area-finish').disabled=points.length<3;
@@ -945,7 +949,7 @@ function setupStudyArea(){
  }
  function stop(){controller?.abort();controller=null}
  function draw(){
-  bridge.current=null;launch.hidden=true;stop();enableFiles(false);fileStatus.textContent='';controls('draw');layer.clearLayers();results.replaceChildren();
+  studio?.destroy();studio=null;bridge.current=null;launch.hidden=true;stop();enableFiles(false);fileStatus.textContent='';controls('draw');layer.clearLayers();results.replaceChildren();
   msg.textContent=points.length<3?'Tap the map to add corners · '+points.length+'/3 minimum. Use public sites only.':points.length+' corners · Drag to edit or tap to extend. Find lots sends the bounding rectangle to NYC parcel and zoning services.';
   if(points.length>1)(points.length>2?L.polygon:L.polyline)(points,{...style,color:'#174c85',weight:3,fillOpacity:.08}).addTo(layer);
   points.forEach((p,i)=>{
@@ -961,6 +965,7 @@ function setupStudyArea(){
   history.push(points.slice());points.push(p);draw();
  },true);
  function hide(){
+  studio?.pause();
   if(mode==='loading'){stop();draw()}
   controls('off');
   if(!results.childElementCount)layer.clearLayers();
@@ -1021,8 +1026,20 @@ function setupStudyArea(){
   }
  };
 
- function display({rows,poly,partial,skipped,sources,captured}){
-   bridge.current=rows.length?{rows,poly,partial,skipped,plans:new Map()}:null;
+ function saveScenario(data){
+   const {rows,poly,partial,skipped,sources,captured}=data;
+   const settings={zone:draft.zone||[...data.plans.values()].find(d=>HYZoning.districtLimits(d,'','no'))||'R7A',overlay:draft.overlay||'',band:draft.band||'no'};
+   if(!settings.zone.startsWith('R'))settings.overlay='';
+   for(const [key,value] of Object.entries({minArea:5000,maxBuilt:50,maxUnits:5,sfPerHome:1000,share:100})){const n=Number(draft[key]??value);settings[key]=Number.isSafeInteger(n)&&n>=numericInputs[key][0]&&n<=numericInputs[key][1]?n:value}
+   const parcels=rows.map(({f})=>({geometry:f.geometry,properties:Object.fromEntries(studyFields.map(k=>[k,f.properties[k]]))}));
+   const payload=JSON.stringify({format:'HY ZOLA',version:1,captured,settings,partial,skipped,boundary:poly.geometry,parcels,sources,scenario:HYDistrictStudio.snapshot(data)});
+   if(new Blob([payload]).size>32*1024*1024){fileStatus.textContent='Study too large to reopen. Reduce the boundary.';return}
+   studyDownload('json',payload,'application/json');
+ }
+ function display(data){
+   const {rows,poly,partial,skipped,sources,captured}=data;
+   studio?.destroy();studio=null;
+   bridge.current=rows.length?{...data,plans:data.plans||new Map()}:null;
    launch.hidden=!rows.length;
    panel.scrollTop=0;
    const area=window.turf.area(poly);
@@ -1080,7 +1097,7 @@ function setupStudyArea(){
     line('Mapped geography review · '+(rows.length-review)+' of '+rows.length+' lots clear this limited spatial check'+(review?' · '+review+' require review':''),review?'incomplete':'');
     line('Zoning, overlays, special districts, MIH and limited height checked against the clipped lot. Clearance is not legal verification.');
     function files(records){
-     enableFiles(!!records);
+     enableFiles(!!records);DOM('study-save').disabled=!bridge.current;DOM('study-save').onclick=()=>saveScenario(bridge.current);
      if(!records)return;
      DOM('study-csv').onclick=()=>studyDownload('csv',studyCSV(records),'text/csv;charset=utf-8');
      DOM('study-geo').onclick=()=>{
@@ -1088,17 +1105,30 @@ function setupStudyArea(){
       const features=rows.map((r,i)=>window.turf.feature(r[key].geometry,{...records[i],geometry_basis:key==='hit'?'study_clip':'original_tax_lot'}));
       studyDownload('geojson',JSON.stringify(window.turf.featureCollection(features)),'application/geo+json');
      };
-     DOM('study-save').onclick=()=>{
-      const settings={...draft};
-      for(const k of Object.keys(numericInputs))settings[k]=Number(settings[k]);
-      const parcels=rows.map(({f})=>({geometry:f.geometry,properties:Object.fromEntries(studyFields.map(k=>[k,f.properties[k]]))}));
-      const data=JSON.stringify({format:'HY ZOLA',version:1,captured,settings,partial,skipped,boundary:poly.geometry,
-       provider:'NYC DCP · MAPPLUTO, nyzd, nyco, nysp, nycmih, nylh · regulatory vintage unknown',parcels,sources});
-      if(new Blob([data]).size>32*1024*1024||points.length>2000){fileStatus.textContent='Study too large to reopen. Reduce the boundary.';return}
-      studyDownload('json',data,'application/json');
-     };
+     DOM('study-save').onclick=()=>saveScenario(bridge.current);
     }
-    results.append(areaScenario(rows,list,draft,partial||skipped,files));results.append(list);
+    const container=document.createElement('div');results.prepend(container);
+    const data=bridge.current,t=window.turf,sketch=L.layerGroup().addTo(layer),committed=L.layerGroup().addTo(layer);
+    let activeMode='',onClick,zoomWas;
+    const handle=e=>{
+     if(!activeMode||panel.hidden||e.target.closest('.leaflet-control,.leaflet-marker-icon,.leaflet-popup')||e.target.closest('#area-panel'))return;
+     const q=map.mouseEventToLatLng(e);e.stopImmediatePropagation();e.preventDefault();onClick?.([q.lng,q.lat]);
+    };
+    let adapter={attach(fn){onClick=fn;root.addEventListener('click',handle,true)},
+     detach(){root.removeEventListener('click',handle,true);sketch.clearLayers();committed.clearLayers()},
+     mode(next){if(!activeMode&&next){zoomWas=map.doubleClickZoom.enabled();map.doubleClickZoom.disable();map.closePopup()}if(activeMode&&!next&&zoomWas)map.doubleClickZoom.enable();activeMode=next;root.classList.toggle('ds-map-drawing',!!next)},
+     draft(points,move){sketch.clearLayers();const ll=points.map(([x,y])=>[y,x]);
+      if(ll.length>1)(ll.length>2?L.polygon:L.polyline)(ll,{...style,color:'#143e7c',weight:3,dashArray:'5 4',fillOpacity:.10}).addTo(sketch);
+      ll.forEach((p,i)=>{const m=L.marker(p,{draggable:true,icon:L.divIcon({className:'ds-corner',iconSize:[14,14]})}).addTo(sketch);m.on('dragend',()=>{const q=m.getLatLng();move(i,[q.lng,q.lat])})});
+     },
+     plans(data){committed.clearLayers();for(const r of data.rows){const d=data.plans.get(r.id);r.shape.setStyle({color:r.part?'#b45309':d?data.colors.get(d):'#00796b',fillColor:r.part?'#b45309':d?data.colors.get(d):'#00796b',fillOpacity:d? .59:.30})}
+      for(const op of HYDistrictStudio.state(data).ops)if(op.kind==='polygon')L.polygon(op.points.map(([x,y])=>[y,x]),{...style,color:data.colors.get(op.zone)||'#505b6a',weight:2,dashArray:'5 4',fill:false}).addTo(committed);
+     }};
+    studio=HYDistrictStudio.mount({host:container,data,t,adapter,onSave:()=>saveScenario(data)});
+    const legacy=document.createElement('details');legacy.className='ds-legacy';const summary=document.createElement('summary');summary.textContent='Single-district capacity & soft sites';legacy.append(summary,areaScenario(rows,list,draft,partial||skipped,files));results.append(legacy,list);
+    DOM('study-save').disabled=false;DOM('study-save').onclick=()=>saveScenario(data);
+    // Keep scenario assignments intact even when the optional single-district analysis is opened.
+    bridge.refresh=()=>studio?.refresh();
    }
  }
 }

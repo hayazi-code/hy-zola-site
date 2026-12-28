@@ -987,3 +987,25 @@
 #study #az-source{flex:1;min-width:0;width:auto}
 #study #az-assign{white-space:nowrap;flex:0 0 auto}
 #study #az-group{border-top:1px solid #e2e7ed;padding-top:7px}
+
+/* District Studio: compact workspace controls; no hover cards. */
+.ds-studio{font:13px/1.45 system-ui,sans-serif;color:#182b3f;background:#fff;border:1px solid #ccd6e2;border-radius:10px;padding:12px;margin:8px 0;box-shadow:0 2px 10px #1d3d6010}
+.ds-title{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px}.ds-title strong{font-size:16px;color:#142d44}.ds-count{font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums;color:#52697a}
+.ds-toolbar{display:grid;grid-template-columns:1fr 1fr;gap:6px;align-items:end}.ds-toolbar label{display:block;font-size:11px!important;font-weight:650;margin:0!important}.ds-zone{width:100%;height:35px;border:1px solid #bdcad8;border-radius:6px;background:#fff;color:#243e56;font-size:15px;padding:0 8px}
+.ds-row{display:flex;gap:5px;align-items:stretch;margin-top:7px}.ds-row button{flex:1;min-width:0}
+.ds-studio button,.ds-studio select{font-family:system-ui!important}.ds-studio button{min-height:34px;padding:5px 8px;border:1px solid #c5d0dc;border-radius:6px;font-size:12px!important;background:#f4f7fa;color:#244158;cursor:pointer;font-weight:640}
+.ds-studio .ds-primary,.ds-studio button[aria-pressed=true]{background:#153e63!important;border-color:#153e63!important;color:white!important}.ds-studio button:disabled{opacity:.45;cursor:default}.ds-studio button:hover:not(:disabled){filter:brightness(.95)}
+.ds-edit{border:1px solid #abc6ef;border-radius:7px;background:#eaf2ff;padding:8px;margin-top:8px}.ds-draft-status{font-size:12px;color:#163e73;font-weight:600}
+.ds-legend{display:flex;flex-wrap:wrap;gap:4px;margin-top:9px}.ds-legend span{border:1px solid var(--ink);border-left:5px solid var(--ink);padding:3px 6px;border-radius:4px;font-weight:650;font-size:12px}
+.ds-ops details{margin-top:8px}.ds-ops summary,.ds-method summary,.ds-legacy>summary{font-size:12px;font-weight:650;cursor:pointer;color:#40586b}.ds-op{display:flex;align-items:center;gap:5px;border-bottom:1px solid #e8edf2;padding:4px 0}.ds-op span{flex:1;font-size:12px}.ds-op button{min-height:27px!important;padding:3px 7px!important}
+.ds-summary{display:grid;gap:3px;background:#eef4f8;border-radius:7px;margin-top:10px;padding:10px}.ds-summary strong{font-size:14px;font-variant-numeric:tabular-nums}.ds-summary small,.ds-method p{color:#50697b;font-size:11px;line-height:1.45}.ds-method{margin-top:8px}.ds-method p{margin:6px 0 0}.ds-studio [hidden]{display:none!important}
+.ds-map-drawing{cursor:crosshair!important}.ds-map-drawing .leaflet-interactive{cursor:crosshair!important}
+.ds-corner{width:14px;height:14px;background:white;border:2px solid #143e7c;border-radius:50%;box-shadow:0 1px 4px #18385a88;box-sizing:border-box;cursor:grab}
+#area-panel .ds-legacy{margin:10px 0;border-top:1px solid #cad4df;padding-top:8px}#area-panel:has(.ds-studio){width:min(370px,calc(100% - 24px))}
+#study .ds-3d-panel{width:330px;top:62px;max-height:calc(100% - 79px);right:52px;padding:9px}.ds-3d-panel .ds-studio{margin-top:7px;padding:9px;box-shadow:none}
+#study .ds-3d-panel #az-report{font-size:12px}#study .ds-3d-panel #az-inventory{font-size:12px;color:#456077}
+@media(max-width:740px){#area-panel:has(.ds-studio){width:calc(100% - 16px)}#study .ds-3d-panel{left:8px;right:8px;bottom:8px;top:auto;width:auto;max-height:45%}}
+.ds-metrics{display:grid;gap:2px;font-size:12px;color:#2e4b65}
+#area-panel:not(:has(.ds-legacy[open])) #study-save,#area-panel:not(:has(.ds-legacy[open])) #study-csv,#area-panel:not(:has(.ds-legacy[open])) #study-geometry,#area-panel:not(:has(.ds-legacy[open])) #study-geo{display:none}
+#area-panel:not(:has(.ds-legacy[open])) #study-files{display:flex}
+.ds-group{margin-top:8px}.ds-group summary{cursor:pointer;font-size:12px;color:#40586b;font-weight:650}.ds-source{width:55%;font:12px system-ui;height:34px;border:1px solid #c5d0dc;border-radius:6px;padding:4px}
