@@ -153,7 +153,7 @@ function mount({host,data,t,adapter,onChange,onSave,onOpen,onClose}){
  <div class="ds-row ds-history"><button data-action="undo">↶ Undo</button><button data-action="redo">↷ Redo</button><button data-action="reset">Clear plan</button></div>
  <div class="ds-swatches"></div>
  <div class="ds-pair"><label>Base district<select class="ds-zone" aria-label="Proposed district"></select></label><label>Commercial overlay<select class="ds-overlay"><option value="">None</option></select></label></div>
- <button class="ds-token" draggable="true"></button>
+ <button class="ds-token" draggable="true"></button><div class="ds-rule"></div>
  <div class="ds-row"><button class="ds-primary" data-action="draw">Draw district</button><button data-action="paint">Paint lots</button><button data-action="all">Fill study</button></div>
  <div class="ds-edit" hidden><span class="ds-draft-status"></span><div class="ds-row"><button data-action="vertex">Undo corner</button><button class="ds-primary" data-action="finish">Finish</button><button data-action="cancel">Discard</button></div></div>
  <div role="status" class="ds-message"></div>
@@ -191,6 +191,8 @@ function mount({host,data,t,adapter,onChange,onSave,onOpen,onClose}){
   form.value=s.form;strict.checked=s.strict;tod.checked=s.tod;radius.value=s.radius;target.value=s.target;
   $('.ds-transit').hidden=!s.tod;
   $('.ds-token').textContent=zone.value?'⠿  Drag '+zone.value+(overlay.value?' + '+overlay.value:'')+' onto map':'⠿  Drag to restore mapped zoning';
+  const d=zone.value,l=HYZoning.districtLimits(d,overlay.value,'no');
+  $('.ds-rule').textContent=!d?'Remove the proposed assignment':lowFAR[d]?'Residential FAR '+lowFAR[d]+' · capacity only':!l?'Map only':l.mihMappingRequired?'Conditional · verify MIH requirements':l.residential&&!l.low?'Res FAR '+l.residential+' · Base '+l.minBase+'–'+l.standard[0]+' ft · Max '+l.standard[1]+' ft'+(l.commercial?' · Commercial FAR '+l.commercial:''):'Capacity only · no 3D fit';
   for(const b of root.querySelectorAll('[data-district]'))b.setAttribute('aria-pressed',String(zone.value===b.dataset.district));
   $('.ds-todstatus').textContent=s.tod?(loading?'Checking nearby subway stations…':s.stations.length?data.nearby+' lots raised · '+data.transit.size+' within radius · hypothetical': 'No stations found near this study.'):'';
  }
@@ -268,7 +270,7 @@ function mount({host,data,t,adapter,onChange,onSave,onOpen,onClose}){
   }
   const rows=records(data),total=rows.reduce((n,r)=>n+(r.residential_zfa_sf??0),0),reviews=rows.filter(r=>r.review).length,unknown=rows.filter(r=>r.residential_zfa_sf===null).length;
   const summary=$('.ds-summary');summary.replaceChildren();
-  const main=document.createElement('strong');main.textContent=rows.length?fmt(total)+' sf residential ZFA ceiling'+(unknown?' (known lots only)':''):'Draw a district or choose Paint lots.';summary.append(main);
+  const main=document.createElement('strong');main.textContent=rows.length&&unknown===rows.length?'Residential capacity unavailable':rows.length?fmt(total)+' sf residential ZFA ceiling'+(unknown?' (known lots only)':''):'Draw a district or choose Paint lots.';summary.append(main);
   if(rows.length){const grid=document.createElement('div');grid.className='ds-metrics';const comparable=rows.filter(r=>r.delta_residential_zfa_sf!==null);if(comparable.length){const n=comparable.reduce((sum,r)=>sum+r.delta_residential_zfa_sf,0),delta=document.createElement('strong');delta.className='ds-delta';delta.textContent=(n>=0?'+':'')+fmt(n)+' sf vs mapped · '+comparable.length+' comparable lots';grid.append(delta)}for(const [key,label] of [['commercial_zfa_sf','Commercial'],['industrial_zfa_sf','Industrial'],['facility_zfa_sf','Community facility']]){const known=rows.filter(r=>r[key]!=null),el=document.createElement('div');el.textContent=label+' · '+(known.length?fmt(known.reduce((a,r)=>a+r[key],0))+' sf':'—');if(known.length!==rows.length)el.textContent+='*';grid.append(el)}summary.append(grid)}
   const note=document.createElement('small');note.textContent=rows.length?reviews+' review flags · '+unknown+' unresolved residential ceiling · separate use ceilings, not additive; * incomplete'+(data.partial||data.skipped?' · Incomplete inventory':''):'Choose a district, then draw a polygon over the lots to assign.';summary.append(note);
   for(const a of ['csv','geo'])btn(a).disabled=!rows.length;btn('save').hidden=!onSave;
@@ -282,8 +284,8 @@ function mount({host,data,t,adapter,onChange,onSave,onOpen,onClose}){
   if(a==='cancel'){stop();return}
   if(a==='vertex'){points.pop();draft();return}
   if(a==='finish'){try{polygon(t,points);const op={kind:'polygon',zone:zone.value,overlay:overlay.value,points:copy(points)},ops=s.ops.slice();if(editing<0)ops.push(op);else ops[editing]=op;act(ops)}catch(err){$('.ds-draft-status').textContent=err.message}return}
-  if(a==='undo'||a==='redo'){stop();history(data,a==='redo');refresh(true);return}
-  if(a==='all'){act([...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,ids:data.rows.filter(r=>!r.part).map(r=>String(r.id))}]);return}
+  if(a==='undo'||a==='redo'){message.textContent='';stop();history(data,a==='redo');refresh(true);return}
+  if(a==='all'){message.textContent='';act([...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,ids:data.rows.filter(r=>!r.part).map(r=>String(r.id))}]);return}
   if(a==='group'){act([...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,ids:data.rows.filter(r=>!r.part&&(r.f.properties.ZoneDist1||'Unknown')===source.value).map(r=>String(r.id))}]);return}
   if(a==='reset'){lookup?.abort();s.tod=false;loading=false;message.textContent='Plan cleared. Study boundary retained.';act([]);return}
   if(a==='save'){onSave?.();return}

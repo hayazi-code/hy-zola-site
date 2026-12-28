@@ -1425,7 +1425,7 @@ function landUseView(m,signal){
  button.textContent='Land use';button.id='s-land-use';button.setAttribute('aria-pressed','false');
  legend.className='ds-land-key';legend.hidden=true;
  const title=document.createElement('summary');title.textContent='Existing lot use';legend.append(title);
- for(const [code,name] of Object.entries(LOT_USES)){
+ for(const [code,name] of Object.entries(LOT_USES).sort(([a],[b])=>Number(a)-Number(b))){
   const line=document.createElement('div'),dot=document.createElement('i');dot.style.background=LOT_COLORS[code];line.append(dot,name);legend.append(line);
  }
  const note=document.createElement('small');legend.append(note);
@@ -1662,7 +1662,7 @@ function areaEditor(m,signal,view){
  el('neighborhood-camera').prepend(trigger);
  panel.className='az-panel ds-3d-panel';panel.hidden=true;panel.setAttribute('aria-label','Neighborhood district studio');
  panel.innerHTML=`
- <div class="az-row"><strong>Neighborhood plan</strong><button id="az-close" aria-label="Close district studio">×</button></div>
+ <div class="az-row"><strong>Neighborhood plan</strong><button id="az-new" hidden>New area</button><button id="az-close" aria-label="Close district studio">×</button></div>
  <div id="az-draw">
  <small>Outline the study area first. Include whole tax lots for massing. Drag to pan.</small>
  <output id="az-count"></output>
@@ -1672,9 +1672,9 @@ function areaEditor(m,signal,view){
  <div id="az-tools" hidden>
  <div class="az-row ds-compare"><button id="az-before">Existing</button><button id="az-after">Proposed</button></div>
  <div id="az-inventory"></div>
- <output id="az-report" aria-live="polite"></output>
+ <output id="az-report" aria-live="polite"></output><details id="az-errors" hidden><summary>Why some lots stayed existing</summary><small></small></details>
  <div id="az-studio"></div>
- <button id="az-new">New study boundary</button>
+
  <details><summary>3D model limitations</summary><small>Residential capacity study on whole tax lots. Frontage-matched residential fits use encoded FAR, height, setback and yard rules; unresolved frontage keeps the original building. Verify each fit separately. Existing footprints may overlap if BBLs do not match. The 3D budget is capped to 350 assigned lots per view; the district plan and exports include all assigned lots.</small></details>
  </div>`;
  el('map').parentElement.append(panel);
@@ -1710,16 +1710,17 @@ function areaEditor(m,signal,view){
   ui('clear').disabled=busy||!points.length;ui('find').disabled=points.length<3||busy;ui('undo').disabled=!points.length||busy;
  }
  function draw(){
-  studio?.destroy();studio=null;clear();points=[];drawing=true;ui('draw').hidden=false;ui('tools').hidden=true;m.getCanvas().style.cursor='crosshair';
+  studio?.destroy();studio=null;clear();points=[];drawing=true;ui('new').hidden=true;ui('draw').hidden=false;ui('tools').hidden=true;m.getCanvas().style.cursor='crosshair';
   ui('reuse').hidden=!bridge.current;outline();
  }
  function frame(data){
   const wide=m.getContainer().clientWidth>820;
-  m.fitBounds(turf.bbox(data.poly),{duration:0,pitch:42,maxZoom:19,padding:{left:40,top:105,right:wide?385:48,bottom:wide?60:Math.round(m.getContainer().clientHeight*.43)}});
+  const [w,s,e,n]=turf.bbox(data.poly),dx=(e-w)*.17,dy=(n-s)*.20;
+  m.fitBounds([w-dx,s-dy,e+dx,n+dy],{duration:0,pitch:42,maxZoom:18.8,padding:{left:40,top:105,right:wide?420:48,bottom:wide?60:Math.round(m.getContainer().clientHeight*.43)}});
  }
  function show(data){
   studio?.destroy();clear();study=data;cache=new Map();drawing=false;
-  ui('draw').hidden=true;ui('tools').hidden=false;m.getCanvas().style.cursor='';
+  ui('new').hidden=false;ui('draw').hidden=true;ui('tools').hidden=false;m.getCanvas().style.cursor='';
   src('az-outline',[data.poly]);
   const count=data.rows.filter(r=>r.part).length;
   ui('inventory').textContent=fmt(data.rows.length-count)+' whole lots · '+fmt(count)+' partial excluded'+(data.partial||data.skipped?' · Incomplete inventory':'');
@@ -1772,7 +1773,7 @@ function areaEditor(m,signal,view){
  });
  async function render(proposed){
   const rev=++version,data=study,t=window.turf;
-  after=proposed;
+  after=proposed;ui('errors').hidden=true;
   for(const name of ['az-land','az-edges','az-shapes','az-ring','az-stop'])m.setLayoutProperty(name,'visibility',proposed?'visible':'none');
   original();src('az-volumes',[]);
   for(const key of ['before','after'])ui(key).setAttribute('aria-pressed',String((key==='after')===after));
@@ -1804,6 +1805,12 @@ function areaEditor(m,signal,view){
    }catch{audit.set(r.id,{status:'Geometry error'});failed++}
   }
   if(stale())return;
+  if(failed){
+   const counts=new Map();
+   for(const a of audit.values())if(!a.sf)counts.set(a.status,(counts.get(a.status)||0)+1);
+   ui('errors').querySelector('small').textContent=[...counts].map(([label,count])=>count+' × '+label).join(' · ');
+   ui('errors').hidden=false;
+  }
   data.audit=audit;original(ids);src('az-volumes',features);
   ui('report').textContent=fmt(sf)+' gross sf modeled · '+ids.length+' residential fits · '+review+' flagged'+(failed?' · '+failed+' unresolved, kept existing':'')+(omitted?' · '+omitted+' omitted from 3D for performance (included in export)':'');
  }

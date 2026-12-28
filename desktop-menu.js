@@ -8,7 +8,7 @@
   const icon=document.getElementById('desktop-menu-icon');
   if(!button||!panel)return;
   const desktop=window.matchMedia('(min-width: 741px)');
-  let open=true;
+  let open=!(new URLSearchParams(location.search).has('studio')&&!location.hash);
   function resizeMap(){
    // Leaflet observes window resize. This works even when the main app did not initialize.
    window.requestAnimationFrame(()=>{
@@ -17,7 +17,7 @@
    });
   }
   function setOpen(next){
-   open=next||!desktop.matches;
+   open=next;
    const hidden=desktop.matches&&!open;
    panel.hidden=hidden;
    document.body.classList.toggle('desktop-menu-hidden',hidden);
@@ -37,12 +37,12 @@
   }
   button.addEventListener('click',()=>{if(desktop.matches)setOpen(!open)});
   if(typeof desktop.addEventListener==='function'){
-   desktop.addEventListener('change',()=>setOpen(true));
+   desktop.addEventListener('change',()=>setOpen(open));
   }else if(typeof desktop.addListener==='function'){
-   desktop.addListener(()=>setOpen(true));
+   desktop.addListener(()=>setOpen(open));
   }
   window.ZOLA_SHOW_DESKTOP_MENU=()=>{if(desktop.matches&&!open)setOpen(true)};
-  setOpen(true);
+  setOpen(open);
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});
  else install();

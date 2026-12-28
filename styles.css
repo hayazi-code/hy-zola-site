@@ -1053,3 +1053,13 @@
 #study .ds-3d-panel .az-row{margin:3px 0}
 #study .ds-3d-panel .az-row button{padding:5px;min-height:29px}
 #study .ds-3d-panel #az-close{flex:none;width:32px}
+#study .ds-3d-panel #az-new{flex:none;font-size:12px;padding:4px 9px}
+#study .ds-3d-panel #az-errors small{max-height:90px;overflow:auto}
+.ds-studio .ds-rule{font:600 11px/1.45 system-ui;color:#324e65;text-align:center;padding:5px 0 0}
+@media(min-width:821px){
+ #area-panel:has(.ds-studio) #study-files{position:absolute;right:58px;top:14px}
+ #area-panel:has(.ds-studio) #area-message{margin:2px 0 6px}
+ #area-panel:has(.ds-studio) #area3-launch{margin:5px 0 0}
+ #area-panel:has(.ds-studio) #area-tools button{min-height:30px;padding:3px 6px}
+ #area-panel:has(.ds-studio) #area-results{margin-top:4px}
+}

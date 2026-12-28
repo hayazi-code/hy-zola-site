@@ -730,7 +730,8 @@ if (window.L && L.Renderer && L.Map.prototype.setBearing) {
  };
 }
 function start(){
- map=L.map('map',{zoomControl:false,preferCanvas:true,rotate:true,touchRotate:true,dragRotate:true,shiftKeyRotate:true,rotateControl:false,bearing:0}).setView([40.674,-73.955],14);
+ const direct=new URLSearchParams(location.search).has('studio')&&!location.hash;
+ map=L.map('map',{zoomControl:false,preferCanvas:true,rotate:true,touchRotate:true,dragRotate:true,shiftKeyRotate:true,rotateControl:false,bearing:0}).setView([40.674,-73.955],direct?17:14);
  L.control.zoom({position:'topleft'}).addTo(map);
  L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}',{
   attribution:'USGS The National Map · NYC DCP public GIS data',
@@ -740,6 +741,7 @@ function start(){
  map.on('moveend',refreshMap);
  map.on('click',e=>inspectAt(e.latlng));
  setupStudyArea();
+ if(direct)DOM("area-open").click();
 
  refreshMap();
  notice('Ready. Search an address or click a tax lot. Zoom in for lot boundaries.','good');
@@ -918,7 +920,7 @@ function setupStudyArea(){
    points=data.poly.geometry.coordinates[0].slice(0,-1).map(([x,y])=>L.latLng(y,x));
    display(data);
    fileStatus.textContent='Recalculated locally from saved inputs · '+data.captured+' · Geography unverified. Edit and Find lots to refresh public data.';
-   map.fitBounds(L.latLngBounds(points),{maxZoom:19,animate:false});
+   if(innerWidth<=820)map.fitBounds(L.latLngBounds(points),{maxZoom:19,animate:false});
   }catch{fileStatus.textContent='Cannot open study. Check version 1, geometry and settings (32 MB limit).'}
  };
  function geometryLibrary(){
@@ -1047,6 +1049,9 @@ function setupStudyArea(){
    const area=window.turf.area(poly);
    results.replaceChildren();enableFiles(false);
    controls('done');layer.clearLayers();
+   if(innerWidth>820&&!document.querySelector('dialog[open]')&&points.length>2){
+    map.fitBounds(L.latLngBounds(points),{maxZoom:19,paddingTopLeft:[65,100],paddingBottomRight:[430,60],animate:false});
+   }
    const count=rows.filter(r=>r.part).length;
    msg.textContent=(area/4046.8564224).toFixed(2)+' acres drawn · '+fmt(rows.length)+' tax lots';
    function line(value,cls=''){const p=document.createElement('p');p.className=cls;p.textContent=value;results.append(p)}
