@@ -56,3 +56,27 @@ test('vertex and segment snapping',()=>{
  assert.deepEqual(ds.snap([2,3],p,[['Lot',f]]).point,[0,0]);
  assert.deepEqual(ds.snap([31,4],p,[['Proposal',f]]).point.map(n=>+n.toFixed(9)),[31,0]);
 });
+test('§23-431(b) short street wall reaches roof, fallback limited to unresolved frontage',()=>{
+ const line=t.lineString([[-74.001,40.7-30/365000],[-73.999,40.7-30/365000]],{Street_NM:'Example',Feat_Type:'Mapped_St',Streetwidth:60});
+ const r=lot(),fit=ds.fitSite(t,r,'R6A','',{strict:true},[{line,box:t.bbox(line)}]);
+ assert.equal(fit.roof,30);assert.equal(fit.wall,fit.roof);
+ assert.ok(ds.fitSite(t,r,'R6A','',{strict:true},[]).allowSketch);
+ r.regulatory.reason='Split zoning';
+ assert.equal(ds.fitSite(t,r,'R6A','',{strict:true},[]).allowSketch,false);
+});
+test('split portions use prorated area, superseding edits do not double-count',()=>{
+ const row=lot(),data={rows:[row]},half=lot(0,25).f.geometry.coordinates[0].slice(0,-1);
+ ds.change(data,[{kind:'lots',zone:'R6A',ids:[row.id]},{kind:'polygon',zone:'R7A',method:'exact',points:half}]);
+ ds.derive(data,t);
+ assert.equal(data.sites.length,2);
+ assert.equal(Math.round(ds.estimate(data).sf),17500);
+ assert.equal(ds.estimate(data).delta,null);
+});
+test('separate groups and mapped inclusion survive saved scenario',()=>{
+ const rows=[0,50,100,150,200].map(x=>lot(x)),ids=rows.map(r=>r.id),data={rows};
+ Object.assign(ds.state(data),{included:ids,groups:[ids.slice(0,2),ids.slice(2,4)]});
+ ds.restore(data,ds.snapshot(data),t);
+ assert.equal(data.faces.length,0);
+ assert.deepEqual(ds.jobs(data,t).map(j=>j.members.length).sort(),[1,2,2]);
+ assert.throws(()=>ds.restore(data,{...ds.snapshot(data),groups:[ids,ids]},t));
+});

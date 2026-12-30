@@ -1090,19 +1090,19 @@ function setupStudyArea(){
   const host=document.createElement('div'),list=document.createElement('details');
   list.className='plan-lots';results.append(host,list);
   const highlights=L.layerGroup().addTo(layer),sketch=L.layerGroup().addTo(layer),committed=L.layerGroup().addTo(layer);
-  let activeMode='',onClick,zoomWas,lastRows;
+  let activeMode='',onClick,zoomWas,lastRows,lastBoundary;
   function handle(e){
    if(panel.hidden||e.target.closest('.leaflet-control,.leaflet-marker-icon,.leaflet-popup'))return;
    const q=map.mouseEventToLatLng(e);e.stopImmediatePropagation();e.preventDefault();onClick?.([q.lng,q.lat],null,e);
   }
   function inventory(){
-   if(lastRows===data.rows)return;lastRows=data.rows;
-   const n=lastRows.filter(r=>r.part).length;
-   msg.textContent=(t.area(data.poly)/4046.8564224).toFixed(2)+' acres drawn · '+lastRows.length+' lots · '+n+' cross edges';
+   if(lastRows===data.rows&&lastBoundary===data.study)return;lastRows=data.rows;lastBoundary=data.study;
+   const n=data.rows.filter(r=>r.studyArea>.01&&r.studyArea<r.whole-.01).length;
+   msg.textContent=(t.area(data.study)/4046.8564224).toFixed(2)+' acres drawn · '+data.rows.length+' loaded lots · '+n+' cross edges';
    list.replaceChildren();
-   const title=document.createElement('summary');title.textContent='Inspect mapped lots ('+lastRows.length+')';list.append(title);
-   for(const r of lastRows){
-    const p=r.f.properties,b=document.createElement('button');b.textContent=(p.Address||r.id)+' · '+(p.ZoneDist1||'Unknown')+' · '+fmt(r.inside/r.whole*100)+'% in study';
+   const title=document.createElement('summary');title.textContent='Inspect mapped lots ('+data.rows.length+')';list.append(title);
+   for(const r of data.rows){
+    const p=r.f.properties,b=document.createElement('button');b.textContent=(p.Address||r.id)+' · '+(p.ZoneDist1||'Unknown')+' · '+fmt(r.studyArea/r.whole*100)+'% in study';
     const note=document.createElement('small');note.textContent='BBL '+r.id+' · '+(p.UnitsRes??'Unknown')+' existing homes'+(r.regulatory?.reason?' · '+r.regulatory.reason:'');b.append(note);
     b.onclick=()=>{hide();cancelParcelLookup();cancelSuggestions();inspect(r.f);focusFeatures([r.f])};list.append(b)
    }
@@ -1132,7 +1132,7 @@ function setupStudyArea(){
     for(const f of data.rings)if(f.geometry.type==='Point'){const [x,y]=f.geometry.coordinates;L.circleMarker([y,x],{...style,radius:7,fillOpacity:1,fillColor:'#123f90',color:'white'}).addTo(committed)}
     else L.geoJSON(f,{...style,style:{...style,color:'#2149b2',weight:2,dashArray:'6 4',fillOpacity:.05}}).addTo(committed);
     const add=(f,paint)=>L.geoJSON(f,{...style,style:{...style,...paint}}).addTo(committed);
-    add(data.poly,{weight:2,color:'#193e58',dashArray:'6 5',fill:false});
+    add(data.study,{weight:3,color:'#193e58',fill:false});
     for(const r of data.rows)if(!data.assigned.has(r.id))add(r.f,{color:'#305269',weight:1,fillOpacity:.04});
     for(const op of data.studio.ops)if(op.points)add(t.polygon([[...op.points,op.points[0]]]),{color:data.colors.get(op.zone)||'#52697e',weight:2,dashArray:'3 4',fill:false});
     for(const r of data.faces){

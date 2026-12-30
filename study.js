@@ -1739,7 +1739,7 @@ function areaEditor(m,signal,view){
   if(on){
    studio?.pause();panel.scrollTop=0;
    const s=HYDistrictStudio.state(study);
-   ui('notes').textContent='Concept study · '+s.unit.toLocaleString('en-US')+' sf per unit · '+(s.merge?'Hypothetical assemblages':'Individual lots')+(s.tod?' · TOD '+s.radius+' mi to '+s.target:'')+'. Potential and net assume full redevelopment. 3D counts fitted sites only. Amber envelopes are excluded.'+(study.partial||study.skipped?' Incomplete inventory.':'');
+   ui('notes').textContent='Concept study · '+s.unit.toLocaleString('en-US')+' sf per unit · '+(s.groups.length?'Hypothetical assemblages':'Individual lots')+(s.tod?' · TOD '+s.radius+' mi to '+s.target:'')+'. Potential and net assume full redevelopment. 3D counts fitted sites only. Amber envelopes are excluded.'+(study.partial||study.skipped?' Incomplete inventory.':'');
    ui('errors').open=false;
   }
   panel.classList.toggle('presenting',on);ui('notes').hidden=!on;
@@ -1794,7 +1794,7 @@ function areaEditor(m,signal,view){
    },
    plans(data){
     src('az-shapes',data.studio.ops.filter(op=>op.points).map(op=>turf.polygon([[...op.points,op.points[0]]],{ink:data.colors.get(op.zone)||'#52697e'})));
-    src('az-transit',data.rings);src('az-outline',[data.poly]);
+    src('az-transit',data.rings);src('az-outline',[data.study]);
     const faces=data.faces.map(r=>{const d=data.plans.get(r.id),ink=data.colors.get(d),overlay=data.overlays.has(r.id);return turf.feature(r.f.geometry,{lot:r.id,ink,overlay,edge:overlay?'#e02174':ink})});
     for(const r of data.rows)if(!data.assigned.has(r.id))faces.push(turf.feature(r.f.geometry,{lot:r.id,ink:'#97aabd',edge:'#52697e',overlay:false}));
     src('az-parcels',faces);
@@ -1884,7 +1884,7 @@ function areaEditor(m,signal,view){
     }
     for(const row of members){
      const share=members.length===1?1:(row.f.properties.LotArea||row.whole*10.76391)/r.f.properties.LotArea;
-     audit.set(row.id,{...record,site:members.length>1?r.id:'',sf:record.sf==null?null:record.sf*share,
+     audit.set(row.id,{...record,combinedSF:record.sf,site:members.length>1?r.id:'',sf:record.sf==null?null:record.sf*share,
       unrealized:record.unrealized==null?null:record.unrealized*share,envelopeSF:record.envelopeSF==null?null:record.envelopeSF*share});
     }
     if(!mass.length){failed+=members.length;continue}
