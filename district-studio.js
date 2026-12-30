@@ -209,7 +209,7 @@ function records(data){
  for(const r of data.sites){
   const d=data.plans.get(r.id);if(!d)continue;
   const p=r.f.properties,o=data.overlays.get(r.id)||'',l=HYZoning.districtLimits(d,o,'no');
-  const v=l?HYZoning.areaCapacity([r],d,o,'no').lots[0]:null;
+  const v=l&&!(lowFAR[d]&&o)?HYZoning.areaCapacity([r],d,o,'no').lots[0]:null;
   const size=Number.isFinite(p.LotArea)&&p.LotArea>0?p.LotArea:r.whole*10.763910417;
   const low=lowFAR[d]!=null,conditional=l?.mihMappingRequired;
   const res=conditional?null:low?lowFAR[d]:l?l.residential??0:null;
@@ -230,7 +230,7 @@ function fitSite(t,r,d,o,s,streets){
  const l=HYZoning.districtLimits(d,o,'no'),p=r.f.properties;
  const size=p.LotArea>0?p.LotArea:r.whole*10.763910417;
  const budget=l?.residential&&!l.mihMappingRequired&&size>0?size*l.residential:null;
- const fail=status=>({status,mass:[],budget,unrealized:budget});
+ const fail=status=>({status,allowSketch:status==='Frontage unresolved',mass:[],budget,unrealized:budget});
  if(!l||l.low||!l.residential||l.mihMappingRequired)return fail('Residential bulk unsupported or conditional');
  if(r.split)return fail('Exact lot portion · check split regulations');
  if(s.strict&&(!r.regulatory||r.regulatory.reason||p.SPDist1||p.SPDist2||p.ZoneDist2||p.SplitZone==='Y'||!(p.LotArea>0)))return fail(r.regulatory?.reason||'Verify mapped conditions or lot area');
@@ -240,7 +240,7 @@ function fitSite(t,r,d,o,s,streets){
  const a=mass[0].properties,sf=mass.reduce((n,f)=>n+f.properties.sf,0);
  if(!(sf>0&&sf<=size*l.residential+.01&&a.roof<=l.standard[1]&&a.wall<=l.standard[0]&&a.step>=(a.width>=75?10:15)))return fail('Bulk check failed');
  if(a.wall<l.minBase)return fail('Below minimum base height');
- return {status:'Conceptual residential fit',mass,sf,budget,unrealized:Math.max(0,budget-sf),roof:a.roof,wall:a.wall,width:a.width,step:a.step};
+ return {status:'Conceptual residential fit',mass,sf,budget,unrealized:Math.max(0,budget-sf),roof:a.roof,wall:a.wall,yard:a.yard,upperYard:a.upperYard,width:a.width,step:a.step};
 }
 function toolOptions(box,seed){
  const zone=box.querySelector('.ds-zone'),overlay=box.querySelector('.ds-overlay');
@@ -272,9 +272,11 @@ function starter(box,seed,onPan){
 function mount({host,data,t,adapter,onChange,onSave}){
  const s=state(data),root=document.createElement('section');root.className='ds-studio';
  root.innerHTML=`
+ <div class="ds-key">Blue-gray existing · District color = illustrative fit · <b>Amber</b> approximate inset only</div>
  <div class="ds-head"><div class="ds-kpi"><b>—</b><span>Potential homes</span></div><div class="ds-kpi"><b>—</b><span>Net vs existing</span></div><div class="ds-kpi"><b>—</b><span>3D estimate</span></div></div>
  <div class="ds-title"><span class="ds-count"></span><label><input class="ds-unit" type="number" min="200" max="5000" step="25"> sf / unit</label></div>
- <div class="ds-row ds-tools"><button data-action="draw" title="Draw or resume a polygon (D)">✎ Draw</button><button data-action="paint" title="Drag over lots (B)">Brush</button><button data-action="pan" title="Pan (H) or hold Space">✥ Pan</button></div>
+ <div class="ds-inspect" hidden></div>
+ <div class="ds-row ds-tools"><button data-action="select">Select</button><button data-action="draw" title="Draw or resume a polygon (D)">✎ Draw</button><button data-action="paint" title="Drag over lots (B)">Brush</button><button data-action="pan" title="Pan (H) or hold Space">✥ Pan</button></div>
  <div class="ds-edit" hidden><span class="ds-draft-status"></span><div class="ds-row"><button data-action="vertex">Undo point</button><button class="ds-primary" data-action="finish">Finish</button><button data-action="cancel">Discard</button></div></div>
  <div class="ds-row ds-history"><button data-action="undo">↶ Undo</button><button data-action="redo">↷ Redo</button><button data-action="reset">Clear plan</button></div>
  <div class="ds-swatches"></div>`+choices+`
@@ -398,7 +400,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
  zone.onchange=()=>choose(zone.value);overlay.onchange=()=>choose(zone.value);
  function setMode(next){
   up();mode=next;root.dataset.mode=mode;
-  for(const a of ['paint','draw','pan'])btn(a).setAttribute('aria-pressed',String((mode||'pan')===a));
+  for(const a of ['select','paint','draw','pan'])btn(a).setAttribute('aria-pressed',String((mode||'pan')===a));
   $('.ds-edit').hidden=mode!=='draw'&&!points.length;adapter.mode(mode);
   if(!points.length)adapter.draft([],()=>{});
   if(mode==='draw')draft();
@@ -435,7 +437,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
   }catch(err){if(!active||!pending&&mode!=='draw')return;pending=null;draft();message.textContent=err.message||'Check the boundary and retry.'}
  }
  function metrics(){
-  const {rows,sf,units,delta,unknown}=estimate(data);
+  const {rows,sf,units,delta,unknown}=estimate(data);inspect(rows);
   for(const input of root.querySelectorAll('[data-filter]'))if(input!==document.activeElement)input.value=screen[input.dataset.filter];
   $('.ds-yield').textContent=rows.filter(r=>r.screen_candidate).length+' candidate lots · '+fmt(rows.reduce((sum,r)=>sum+r.screen_net_units,0))+' estimated net homes';
   const k=root.querySelectorAll('.ds-kpi b');
@@ -479,6 +481,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
  function replace(i){act(s.ops.map((op,j)=>i!==j?op:{...op,zone:s.zone,overlay:s.overlay,method:op.kind==='polygon'||op.method?s.method:undefined}))}
  root.addEventListener('click',e=>{
   const a=e.target.closest('button[data-action]')?.dataset.action;if(!a)return;
+  if(a==='select'){stop();setMode('select');return}
   if(a==='draw'){startDraw();return}
   if(a==='pan'){setMode('');return}
   if(a==='paint'){stop();setMode('paint');message.textContent='Drag across study lots. Press H to pan.';return}
@@ -494,7 +497,31 @@ function mount({host,data,t,adapter,onChange,onSave}){
   if(a==='csv')studyDownload('csv',studyCSV(rec),'text/csv;charset=utf-8');
   if(a==='geo')studyDownload('geojson',JSON.stringify(fc(data.sites.map((r,i)=>t.feature(r.f.geometry,rec[i])))),'application/geo+json');
  });
- function click(coord){
+ function inspect(rows){
+  const box=$('.ds-inspect'),id=data.focus;
+  box.hidden=!id;
+  if(!id)return;
+  const lot=data.index.get(id),p=lot.f.properties;
+  const lines=[id+' · Mapped '+(p.ZoneDist1||'unknown')+' · '+fmt(p.UnitsRes)+' existing homes'];
+  const pieces=rows.filter(v=>v.bbl===id);
+  if(!pieces.length)lines.push('No massing · no proposed district');
+  for(const v of pieces){
+   const a=data.audit?.get(v.piece),l=HYZoning.districtLimits(v.proposed_district,v.proposed_overlay,'no');
+   lines.push([v.proposed_district,v.proposed_overlay,l?.eq&&l.eq!==v.proposed_district?'Equivalent '+l.eq:''].filter(Boolean).join(' · '),
+    a?.sketch?a.status+' (excluded from fit)':a?.sf?'District color · '+fmt(a.sf)+' gross sf fitted':a?'No massing · '+a.status:'Fit pending 3D evaluation',
+    fmt(v.lot_sf)+' sf × '+(v.standard_residential_far??'unknown')+' residential FAR = '+fmt(v.residential_zfa_sf)+' sf zoning floor area',
+    'Change vs mapped '+fmt(v.delta_residential_zfa_sf)+' sf · Commercial / facility FAR '+(v.standard_commercial_far??'—')+' / '+(v.community_facility_far??'—')+' (separate)');
+   if(v.base_max_ft)lines.push('Base '+l.minBase+'–'+v.base_max_ft+' ft · Maximum '+v.roof_max_ft+' ft');
+   if(a?.sf)lines.push(a.width+' ft street · '+a.step+' ft setback · rear yard '+a.yard+'/'+a.upperYard+' ft · roof '+a.roof+' ft');
+   lines.push(v.assembly,v.review,l?.variable?'Beyond wide-street band assumed':'','Verify street wall, coverage, yard and program eligibility.');
+  }
+  box.textContent=lines.filter(Boolean).join('\n');
+ }
+ function click(coord,hit){
+  if(mode==='select'||!mode){
+   const id=hit||data.rows.find(r=>t.booleanPointInPolygon(coord,r.f))?.id;
+   data.focus=id;inspect(records(data));return true;
+  }
   if(mode==='draw'&&!pending){if(points.length>=3&&t.distance(points[0],coord,{units:'feet'})<4){finish();return true}if(points.length<500&&!points.some(p=>p[0]===coord[0]&&p[1]===coord[1])){points.push(coord);draft()}return true}
   return mode==='paint';
  }

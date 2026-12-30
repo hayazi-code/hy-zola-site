@@ -1830,7 +1830,10 @@ function areaEditor(m,signal,view){
   if(drawing){
    if(pan)return;
    if(points.length>=3&&m.project(points[0]).dist(e.point)<10){ui('find').click();return}if(!points.some(pt=>m.project(pt).dist(e.point)<4)){points.push(e.lngLat.toArray());outline()}
-  }else studioClick?.(e.lngLat.toArray());
+  }else{
+   const hit=m.queryRenderedFeatures(e.point,{layers:['az-volumes','az-amber']})[0];
+   studioClick?.(e.lngLat.toArray(),hit?.properties.sourceLot);
+  }
  });
  async function render(proposed){
   const rev=++version,data=study,t=window.turf;
@@ -1851,19 +1854,19 @@ function areaEditor(m,signal,view){
   const features=[],ids=[],audit=new Map(),settings=HYDistrictStudio.state(data),jobs=HYDistrictStudio.jobs(data,t);
   let sf=0,unrealized=0,lotSF=0,failed=0,n=0,omitted=0,sketches=0,assembled=0,modeled=0;
   for(const {r,d,o,members} of jobs){
-   if(++n>350){omitted+=members.length;continue}
+   if(++n>350){for(const row of members)audit.set(row.id,{status:"350-site display limit"});omitted+=members.length;continue}
    if(n%6===0){
     ui('report').textContent='Fitting site '+n+' of '+Math.min(350,jobs.length)+'…';
     await new Promise(resolve=>setTimeout(resolve,0));if(stale())return;
    }
-   const key=[r.id,d,o,settings.form,settings.strict,r.regulatory?.reason].join('|');
+   const key=[r.id,JSON.stringify(r.f.geometry.coordinates),r.f.properties.LotArea,d,o,settings.form,settings.strict,r.regulatory?.reason].join('|');
    const size=r.f.properties.LotArea>0?r.f.properties.LotArea:r.whole*10.763910417;
    const limits=HYZoning.districtLimits(d,o,'no');
    try{
     if(!cache.has(key))cache.set(key,HYDistrictStudio.fitSite(t,r,d,o,settings,streets));
     let {mass,...record}=cache.get(key);
     if(record.budget!=null){unrealized+=record.unrealized;lotSF+=size}
-    if(!mass.length&&settings.concept&&limits&&!limits.low&&record.budget>0){
+    if(record.allowSketch&&settings.concept&&limits&&!limits.low&&record.budget>0){
      mass=HYZoning.sketchSite(t,r.f,limits,record.budget);
      if(mass.length){
       record={...record,status:'Amber envelope · '+record.status,sketch:true,roof:mass.at(-1).properties.high/.3048,envelopeSF:mass.reduce((sum,v)=>sum+v.properties.sf,0)};
@@ -1884,7 +1887,7 @@ function areaEditor(m,signal,view){
     for(const layer of mass){
      const signature=JSON.stringify(layer.geometry.coordinates);
      if(prior&&signature===last&&Math.abs(prior.properties.high-layer.properties.low)<1e-6)prior.properties.high=layer.properties.high;
-     else{prior=t.feature(layer.geometry,{...layer.properties,ink:data.colors.get(d),sketch:!!record.sketch,lot:r.id,district:d});features.push(prior);last=signature}
+     else{prior=t.feature(layer.geometry,{...layer.properties,ink:data.colors.get(d),sketch:!!record.sketch,sourceLot:String(members[0].source),lot:r.id,district:d});features.push(prior);last=signature}
     }
    }catch{for(const row of members)audit.set(row.id,{status:'Geometry error'});failed+=members.length}
   }

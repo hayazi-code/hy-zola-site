@@ -611,7 +611,7 @@ function model(lot,edge,{max,base,step,yard,high=yard,coverage=1,far,floor,stori
    sum(list.slice(c+f))<=residential*size;
  }
  const {list,total}=stack(wholeFloors?back:fit(back,fits),true);
- list.forEach((plate,i)=>box(mass,plate,level(i),level(i+1)-.12));
+ list.forEach((plate,i)=>box(mass,plate,level(i),level(i+1)-(wholeFloors?0:.12)));
  const height=level(mass.length);
  return {mass,envelope,height,podium:podium&&height>base&&area(mass.at(-1))<area(mass[0])*.90,mixedSchedule:!!useCaps,wall:Math.min(wall,height),aligned,below,above,split,used:total,budget,count:mass.length,floor,rounded};
 }
@@ -1267,6 +1267,8 @@ function sketchSite(t,f,limits,budget){
   const sf=floors*area;
   layers.push({type:'Feature',geometry:plate.geometry,properties:{low:feet*.3048,high:(feet+floors*10)*.3048,sf,floors}});
   remaining-=sf;feet+=floors*10;
+  // A smaller setback plate must not consume leftover FAR below the base.
+  if(feet+10<=top)break;
  }
  return layers;
 }

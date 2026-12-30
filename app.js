@@ -1077,7 +1077,7 @@ function setupStudyArea(){
   let activeMode='',onClick,zoomWas,lastRows;
   function handle(e){
    if(panel.hidden||e.target.closest('.leaflet-control,.leaflet-marker-icon,.leaflet-popup'))return;
-   const q=map.mouseEventToLatLng(e);e.stopImmediatePropagation();e.preventDefault();if(activeMode==='draw')onClick?.([q.lng,q.lat]);
+   const q=map.mouseEventToLatLng(e);e.stopImmediatePropagation();e.preventDefault();onClick?.([q.lng,q.lat]);
   }
   function inventory(){
    if(lastRows===data.rows)return;lastRows=data.rows;
