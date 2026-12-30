@@ -7,7 +7,7 @@ const lowFAR=Object.fromEntries([['R1-1 R1-2 R1-2A R2 R2A R3-1 R3-2 R3A R3X',.75
 const mapOnly='R10H C5-2.5 C5-3.5 C5-P C6-1G C6-2G C6-2M C6-4.5 C6-4M C6-5.5 C6-6.5 C6-7.5 C6-7T M1-1A M1-1D M1-2A M1-2D M1-3A M1-3D M1-4A M1-4D M1-5A M1-5B M1-5D M1-5M M1-6A M1-6D M1-6M M1-7A M1-8A M1-9A M2-1A M2-2A M2-3A M2-4A M3-1A M3-2A'.split(' ');
 const districts=[...new Set([...Object.keys(lowFAR),...mapOnly,...Object.keys(HYZoning.standardFAR),...HYZoning.districts,...Object.keys(HYZoning.manufacturingFAR)])].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
 const validZone=d=>d===''||districts.includes(d);
-const palette=['#007f82','#7356c7','#d96836','#2865b6','#b63677','#668c23','#a66a32','#344d9b'];
+const palette=['#007f82','#7356c7','#c44074','#2865b6','#657334','#668c23','#a66a32','#344d9b'];
 const fmt=n=>Number.isFinite(n)?Math.round(n).toLocaleString('en-US'):'—';
 const copy=v=>JSON.parse(JSON.stringify(v));
 const fc=features=>({type:'FeatureCollection',features});
@@ -58,6 +58,7 @@ function derive(data,t){
       if(op.method==='inside'&&t.area(hit)<r.whole-.01)continue;
      }
     }else if(op.method==='exact')hit=r.hit;
+    if(op.method==='inside'&&op.kind==='lots'&&r.part)continue;
     if(op.method==='exact'&&t.area(hit)<r.whole-.01){
      const old=[];
      for(const prev of parts.get(r)||[]){
@@ -74,14 +75,14 @@ function derive(data,t){
  const whole=[];
  for(const r of data.rows){
   const entries=parts.get(r)||[];
-  if(!entries.length){if(!r.part)whole.push(r);continue}
-  let full=false;
+  if(!entries.length){if(!r.part||s.method==='snap'&&r.inside<r.whole-.01)whole.push(r);continue}
+
   for(const {op,i,hit} of entries){
    const frac=Math.min(1,t.area(hit)/r.whole),split=t.area(hit)<r.whole-.01;
    const id=split?r.id+'@'+i:r.id;
    const size=(r.f.properties.LotArea||r.whole*10.763910417)*frac;
    const site=split?{...r,id,source:r.id,split:true,frac,part:false,hit,inside:t.area(hit),whole:t.area(hit),f:t.feature(hit.geometry,{...r.f.properties,LotArea:size})}:{...r,source:r.id,part:false,hit:r.f,inside:r.whole,frac:1};
-   if(!split){whole.push(r);full=true}
+   if(!split){whole.push(r)}
    sites.push(site);plans.set(id,op.zone);if(op.overlay)overlays.set(id,op.overlay);
   }
  }
@@ -156,7 +157,7 @@ function settings(raw){
   if(!Array.isArray(v)||v.length!==3||!Number.isFinite(v[0])||!Number.isFinite(v[1])||v[0]<-74.4||v[0]>-73.6||v[1]<40.45||v[1]>40.95||typeof v[2]!=='string'||v[2].length>120)throw Error('Invalid station');
   return v.slice()
  });
- return {method:a.method,merge:a.merge,unit:a.unit,concept:a.concept,form:a.form,overlay:a.overlay,strict:a.strict,tod:a.tod,radius:a.radius,target:a.target,stations};
+ return {method:a.method,merge:a.merge,unit:a.unit,concept:a.concept,form:a.form,overlay:a.overlay,strict:true,tod:a.tod,radius:a.radius,target:a.target,stations};
 }
 async function fetchStops(t,data,signal){
  const [w,s,e,n]=t.bbox(data.poly);
@@ -217,9 +218,11 @@ function records(data){
   const baseLow=r.regulatory&&!r.regulatory.reason&&v?.reason==='Unsupported mapped district'&&!HYZoning.overlayCodes(p).length?lowFAR[p.ZoneDist1]:null;
   const base=baseLow??(r.regulatory&&v?.change.residential!=null?v.base.residential:null);
   const meta=data.transit.get(r.id),audit=data.audit?.get(r.id);
+  const screen=data.draft||{},vUnits=p.UnitsRes,rate=screen.share??100;
+  const eligible=!r.split&&r.regulatory&&!r.regulatory.reason&&res>0&&p.LotArea>0&&Number.isFinite(vUnits)&&vUnits>=0&&Number.isFinite(p.BldgArea)&&p.BldgArea>=0&&/^(0[1-6]|10|11)$/.test(String(p.LandUse).padStart(2,'0'))&&!p.ZoneDist2&&p.SplitZone!=='Y'&&!p.SPDist1&&p.LotArea>=Number(screen.minArea??5000)&&vUnits<=Number(screen.maxUnits??5)&&p.BldgArea*100<=size*res*Number(screen.maxBuilt??50)&&Math.floor(size*res/s.unit)>vUnits;
   const flags=[r.split?'Exact portion only. Verify split-lot rules':'',audit?.site?'Hypothetical assemblage. Gross sf prorated by area':'',data.partial||data.skipped?'Incomplete inventory':'',!r.regulatory?'Geography unchecked':r.regulatory.reason,low?'Standard FAR only':!l?'Map only':baseLow!=null?'Low-density baseline FAR only':v?.reason,conditional?'MIH mapping required':'',o?'Full-lot overlay assumed. Check use and depth':'',!(p.LotArea>0)?'Measured area':'',meta?.boost?'Hypothetical TOD':''].filter(Boolean);
   const sf=n=>n==null?null:n*size;
-  out.push({bbl:String(r.source),piece:r.id,lot_fraction:r.frac,assumed_sf_per_unit:s.unit,capacity_unit_equivalents:res==null?null:sf(res)/s.unit,modeled_unit_equivalents:audit?.sf==null?null:audit.sf/s.unit,assembly:audit?.site||'',mapped_district:p.ZoneDist1||'',mapped_overlay:HYZoning.overlayCodes(p).join('/'),proposed_district:d,proposed_overlay:o,lot_sf:size,standard_residential_far:res,standard_commercial_far:com,industrial_far:l?.industrial??null,community_facility_far:cf,residential_zfa_sf:sf(res),commercial_zfa_sf:sf(com),industrial_zfa_sf:sf(l?l.industrial??0:null),facility_zfa_sf:sf(cf),mapped_residential_zfa_sf:sf(base),delta_residential_zfa_sf:base!=null&&res!=null?sf(res-base):null,existing_building_sf:r.split?null:p.BldgArea??null,existing_units:r.split?null:p.UnitsRes??null,review:[...new Set(flags)].join(' | '),tod:!!meta?.boost,prior_zone:meta?.prior||'',station:meta?.name||'',distance_miles:meta?.distance??null,radius_miles:s.tod?s.radius:null,form:forms[s.form],fit:audit?.status||'Not evaluated',gross_sf:audit?.sf??null,roof_ft:audit?.roof??null,wall_ft:audit?.wall??null,street_ft:audit?.width??null,setback_ft:audit?.step??null,base_max_ft:l?.residential&&!l.low?l.standard[0]:null,roof_max_ft:l?.residential&&!l.low?l.standard[1]:null});
+  out.push({bbl:String(r.source),piece:r.id,screen_candidate:!!eligible,screen_net_units:eligible?(Math.floor(size*res/s.unit)-vUnits)*rate/100:0,lot_fraction:r.frac,assumed_sf_per_unit:s.unit,capacity_unit_equivalents:res==null?null:sf(res)/s.unit,modeled_unit_equivalents:audit?.sf==null||audit.sketch?null:audit.sf/s.unit,assembly:audit?.site||'',mapped_district:p.ZoneDist1||'',mapped_overlay:HYZoning.overlayCodes(p).join('/'),proposed_district:d,proposed_overlay:o,lot_sf:size,standard_residential_far:res,standard_commercial_far:com,industrial_far:l?.industrial??null,community_facility_far:cf,residential_zfa_sf:sf(res),commercial_zfa_sf:sf(com),industrial_zfa_sf:sf(l?l.industrial??0:null),facility_zfa_sf:sf(cf),mapped_residential_zfa_sf:sf(base),delta_residential_zfa_sf:base!=null&&res!=null?sf(res-base):null,existing_building_sf:r.split?null:p.BldgArea??null,existing_units:r.split?null:p.UnitsRes??null,review:[...new Set(flags)].join(' | '),tod:!!meta?.boost,prior_zone:meta?.prior||'',station:meta?.name||'',distance_miles:meta?.distance??null,radius_miles:s.tod?s.radius:null,form:forms[s.form],fit:audit?.status||'Not evaluated',gross_sf:audit?.sf??null,roof_ft:audit?.roof??null,wall_ft:audit?.wall??null,street_ft:audit?.width??null,setback_ft:audit?.step??null,base_max_ft:l?.residential&&!l.low?l.standard[0]:null,roof_max_ft:l?.residential&&!l.low?l.standard[1]:null});
  }
  return out;
 }
@@ -283,6 +286,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
  <label class="ds-check"><input type="checkbox" class="ds-concept"> Show unverified sketches in amber</label>
  <div class="ds-summary"></div>
  <div class="ds-row ds-exports"><button data-action="save">Save study</button><button data-action="csv">CSV</button><button data-action="geo">GeoJSON</button></div>
+ <details class="ds-screen"><summary>Soft-site estimate</summary><div class="ds-pair"><label>Min lot sf<input type="number" data-filter="minArea" min="0" max="1000000000"></label><label>Max built % of proposed<input type="number" data-filter="maxBuilt" min="0" max="100"></label><label>Max existing units<input type="number" data-filter="maxUnits" min="0" max="1000000000"></label><label>Redevelopment %<input type="number" data-filter="share" min="0" max="100"></label></div><div class="ds-yield"></div><small>Separate whole-lot screen. Excludes unknown or conflicting data, transport, institutions, open space and sites without a unit gain. Assumed redevelopment share is applied to net gains.</small></details>
  <details class="ds-method"><summary>Assumptions &amp; zoning sources</summary>
  <p>Potential homes divide known standard residential floor area by the selected sf/unit. Net subtracts reported existing homes on those lots, where comparable. The 3D estimate divides fitted gross residential plates by the same assumption. Rounded down across the study. Full redevelopment, no retail deduction, no affordability bonus, no wide-street increase. These are scenarios, not forecasts or legal dwelling-unit limits.</p>
  <p>Snap takes any intersected lot over 0.01 m². Exact counts only drawn portions, weighted by reported lot area. Overlaps go to the last action. Unassigned remainders are excluded. Verify §§77-11 and 77-22 and zoning-lot boundaries. Brush and drop always assign full lots in the study. Assemblage groups contiguous full lots on a block sharing district and overlay. No ownership or merger rights assumed.</p>
@@ -291,6 +295,12 @@ function mount({host,data,t,adapter,onChange,onSave}){
  host.append(root);
  const $=sel=>root.querySelector(sel),btn=a=>$('[data-action="'+a+'"]'),zone=$('.ds-zone');
  toolOptions(root,s);zone.add(new Option('Restore mapped zoning',''));zone.value=s.zone;
+ const screen=data.draft??={};
+ for(const control of root.querySelectorAll('[data-filter]')){
+  const key=control.dataset.filter;screen[key]??=({minArea:5000,maxBuilt:50,maxUnits:5,share:100})[key];control.value=screen[key];
+  control.oninput=()=>{if(control.value!==''&&control.checkValidity()){screen[key]=control.valueAsNumber;metrics()}};
+  control.onchange=()=>{control.value=screen[key]};
+ }
  const method=$('.ds-methodSel'),unit=$('.ds-unit'),merge=$('.ds-merge'),concept=$('.ds-concept');
  let mode='',points=[],editing=-1,hits=[],active=true,pending=null,paused='',painting=null,frame=0;
  const overlay=$('.ds-overlay'),form=$('.ds-form'),tod=$('.ds-tod'),radius=$('.ds-radius'),target=$('.ds-target'),message=$('.ds-message');
@@ -303,7 +313,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
   $('.ds-transit').hidden=!s.tod;
   $('.ds-token').textContent=zone.value?'⠿  Drag '+zone.value+(overlay.value?' + '+overlay.value:'')+' onto map':'⠿  Drag to restore mapped zoning';
   const d=zone.value,l=HYZoning.districtLimits(d,overlay.value,'no');
-  $('.ds-rule').textContent=!d?'Remove the proposed assignment':lowFAR[d]?'Residential FAR '+lowFAR[d]+' · capacity only':!l?'Map only':l.mihMappingRequired?'Conditional · verify MIH requirements':l.residential&&!l.low?'Res FAR '+l.residential+' · Base '+l.minBase+'–'+l.standard[0]+' ft · Max '+l.standard[1]+' ft'+(l.commercial?' · Commercial FAR '+l.commercial:''):'Capacity only · no 3D fit';
+  $('.ds-rule').textContent=!d?'Remove the proposed assignment':lowFAR[d]?'Residential FAR '+lowFAR[d]+' · capacity only':!l?'Map only':l.mihMappingRequired?'Conditional · verify MIH requirements':l.residential&&!l.low?'Res FAR '+l.residential+' · Base '+l.minBase+'–'+l.standard[0]+' ft · Max '+l.standard[1]+' ft'+(l.commercial?' · Com FAR '+l.commercial:''):'Capacity only · no 3D fit';
   for(const b of root.querySelectorAll('[data-district]'))b.setAttribute('aria-pressed',String(zone.value===b.dataset.district));
   $('.ds-todstatus').textContent=s.tod?(loading?'Checking nearby subway stations…':s.stations.length?data.nearby+' lots raised · '+data.transit.size+' within radius · hypothetical': 'No stations found near this study.'):'';
  }
@@ -324,7 +334,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
  const surface=adapter.surface;
  function drag(e){if(dragZone!==null){e.preventDefault();e.dataTransfer.dropEffect='copy'}}
  function drop(e){
-  if(dragZone===null)return;
+  if(dragZone===null||root.closest('.presenting'))return;
   e.preventDefault();const d=dragZone;dragZone=null;
   const coord=adapter.coord(e);stop();choose(d);assign(coord,$('.ds-scope').value)
  }
@@ -342,7 +352,9 @@ function mount({host,data,t,adapter,onChange,onSave}){
  }
  function stroke(e){
   if(!painting)return;
-  const ids=pick(adapter.coord(e),$('.ds-scope').value);
+  const ids=new Set(),a=painting.lastPoint||[e.clientX,e.clientY],dx=e.clientX-a[0],dy=e.clientY-a[1],steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/5));
+  for(let i=1;i<=steps;i++)for(const id of pick(adapter.coord({clientX:a[0]+dx*i/steps,clientY:a[1]+dy*i/steps}),$('.ds-scope').value))ids.add(id);
+  Object.defineProperty(painting,'lastPoint',{value:[e.clientX,e.clientY],writable:true,configurable:true});
   const last=painting.ids.length;
   for(const id of ids)if(!painting.ids.includes(id))painting.ids.push(id);
   if(painting.ids.length===last)return;
@@ -350,7 +362,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
   if(!frame)frame=requestAnimationFrame(()=>{frame=0;refresh(true)});
  }
  function down(e){
-  if(mode!=='paint'||e.button!==0||s.ops.length>=1000||e.target.closest('.leaflet-control,.maplibregl-ctrl,.leaflet-marker-icon'))return;
+  if(root.closest('.presenting')||mode!=='paint'||e.button!==0||s.ops.length>=1000||e.target.closest('.leaflet-control,.maplibregl-ctrl,.leaflet-marker-icon'))return;
   e.preventDefault();e.stopImmediatePropagation();surface.setPointerCapture(e.pointerId);
   painting={kind:'lots',zone:s.zone,overlay:s.overlay,ids:[]};stroke(e);
  }
@@ -422,6 +434,8 @@ function mount({host,data,t,adapter,onChange,onSave}){
  }
  function metrics(){
   const {rows,sf,units,delta,unknown}=estimate(data);
+  for(const input of root.querySelectorAll('[data-filter]'))if(input!==document.activeElement)input.value=screen[input.dataset.filter];
+  $('.ds-yield').textContent=rows.filter(r=>r.screen_candidate).length+' candidate lots · '+fmt(rows.reduce((sum,r)=>sum+r.screen_net_units,0))+' estimated net homes';
   const k=root.querySelectorAll('.ds-kpi b');
   k[0].textContent=fmt(units)+(unknown?'*':'');k[1].textContent=delta>0?'+'+fmt(delta):fmt(delta);
   const modeled=data.audit&&[...data.audit.values()].filter(v=>v.sf&&!v.sketch);
@@ -438,10 +452,13 @@ function mount({host,data,t,adapter,onChange,onSave}){
   btn('reset').disabled=!s.ops.length&&!s.tod;btn('last').disabled=!s.ops.length;
   for(const a of ['csv','geo'])btn(a).disabled=!data.plans.size;
   const list=$('.ds-ops'),expanded=list.querySelector('details')?.open;list.replaceChildren();
-  const group=new Map();for(const d of data.plans.values())group.set(d,(group.get(d)||0)+1);
+  const group=new Map();for(const r of data.sites){
+   const d=data.plans.get(r.id);
+   if(!group.has(d))group.set(d,new Set());group.get(d).add(r.source);
+  }
   const legend=document.createElement('div');legend.className='ds-legend';
   for(const [d,n] of group){
-   const tag=document.createElement('button');tag.onclick=()=>choose(d);token(tag,()=>d);tag.style.setProperty('--ink',data.colors.get(d));tag.textContent=d+' · '+n;legend.append(tag)
+   const tag=document.createElement('button');tag.onclick=()=>choose(d);token(tag,()=>d);tag.style.setProperty('--ink',data.colors.get(d));tag.textContent=d+' · '+n.size;legend.append(tag)
   }
   if(group.size)list.append(legend);
   if(s.ops.length){
@@ -468,7 +485,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
   if(a==='finish'){finish();return}
   if(a==='last'){replace(s.ops.length-1);return}
   if(a==='undo'||a==='redo'){message.textContent='';stop();history(data,a==='redo');refresh(true);return}
-  if(a==='all'){act([...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,method:s.method,ids:data.rows.filter(r=>s.method!=='inside'||!r.part).map(r=>String(r.id))}]);return}
+  if(a==='all'){act([...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,method:s.method,ids:data.rows.map(r=>String(r.id))}]);return}
   if(a==='reset'){lookup?.abort();s.tod=false;loading=false;act([]);return}
   if(a==='save'){onSave?.();return}
   const rec=records(data);if(!rec.length)return;
@@ -481,7 +498,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
  }
  function resume(){if(paused){const next=paused;paused='';setMode(next)}}
  const key=e=>{
-  if(!active||!root.getClientRects().length||document.querySelector('dialog[open]')&&!root.closest('dialog')||e.target.closest('input,select,textarea,[contenteditable]'))return;
+  if(root.closest('.presenting')||!active||!root.getClientRects().length||document.querySelector('dialog[open]')&&!root.closest('dialog')||e.target.closest('input,select,textarea,[contenteditable]'))return;
   const k=e.key.toLowerCase();
   if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();btn(mode==='draw'?'vertex':e.shiftKey?'redo':'undo').click();return}
   if(e.ctrlKey||e.metaKey||e.altKey)return;

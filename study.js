@@ -1699,7 +1699,7 @@ function areaEditor(m,signal,view){
  el('neighborhood-camera').prepend(trigger);
  panel.className='az-panel ds-3d-panel';panel.hidden=true;panel.setAttribute('aria-label','Neighborhood district studio');
  panel.innerHTML=`
- <div class="az-row"><strong>Neighborhood plan</strong><button id="az-new" hidden>New area</button><button id="az-close" aria-label="Close district studio">×</button></div>
+ <div class="az-row"><strong>Neighborhood plan</strong><button id="az-present" hidden aria-pressed="false">Present</button><button id="az-new" hidden>New area</button><button id="az-close" aria-label="Close district studio">×</button></div>
  <div id="az-draw">
  <div class="ds-start" id="az-start"></div>
  <output id="az-count"></output>
@@ -1710,9 +1710,9 @@ function areaEditor(m,signal,view){
  <div class="az-row ds-compare"><button id="az-before">Existing</button><button id="az-after">Proposed</button></div>
  <div id="az-inventory"></div>
  <output id="az-report" aria-live="polite"></output><details id="az-errors" hidden><summary>Review exceptions</summary><small></small></details>
- <div id="az-studio"></div>
+ <div id="az-studio"></div><section id="az-notes" hidden></section>
 
- <details><summary>3D model limitations</summary><small>Residential capacity study on whole tax lots. Frontage-matched residential fits use encoded FAR, height, setback and yard rules; unresolved frontage keeps the original building. Verify each fit separately. Existing footprints may overlap if BBLs do not match. The 3D budget is capped to 350 assigned lots per view; the district plan and exports include all assigned lots.</small></details>
+ <details><summary>3D model limitations</summary><small>Capacity study. Exact mode counts assigned portions. Split portions require separate zoning review. Frontage-matched residential fits use encoded FAR, height, setback and yard rules; unresolved frontage keeps the original building. Verify each fit separately. Existing footprints may overlap if BBLs do not match. The 3D budget is capped to 350 modeled sites per view; the district plan and exports include all assigned lots.</small></details>
  </div>`;
  el('map').parentElement.append(panel);
  const ui=id=>panel.querySelector('#az-'+id),picker=el('select-lot');
@@ -1728,6 +1728,17 @@ function areaEditor(m,signal,view){
  m.addLayer({id:'az-draft',type:'line',source:'az-draft',paint:{'line-color':'#143e7c','line-width':3,'line-dasharray':[2,1]}});
  m.addLayer({id:'az-points',type:'circle',source:'az-points',paint:{'circle-radius':5,'circle-color':'#fff','circle-stroke-color':'#103d65','circle-stroke-width':2}});
  let points=[],study,drawing=false,busy=false,version=0,lookup,after=false,cache=new Map(),studio,studioClick,markers=[],pan=false;
+ function present(on){
+  if(on){
+   studio?.pause();panel.scrollTop=0;
+   const s=HYDistrictStudio.state(study);
+   ui('notes').textContent='Concept study · '+s.unit.toLocaleString('en-US')+' sf per unit · '+(s.merge?'Hypothetical assemblages':'Individual lots')+(s.tod?' · TOD '+s.radius+' mi to '+s.target:'')+'. Potential and net assume full redevelopment. 3D counts fitted sites only. Amber sketches are excluded.'+(study.partial||study.skipped?' Incomplete inventory.':'');
+   ui('errors').open=false;
+  }
+  panel.classList.toggle('presenting',on);ui('notes').hidden=!on;
+  ui('present').setAttribute('aria-pressed',String(on));ui('present').textContent=on?'Edit plan':'Present';
+ }
+ ui('present').onclick=()=>present(!panel.classList.contains('presenting'));
  const first=HYDistrictStudio.starter(ui('start'),bridge.seed,v=>{pan=v;if(drawing)m.getCanvas().style.cursor=v?'grab':'crosshair'});
  dialog.addEventListener('keydown',e=>{if(drawing&&!e.target.closest('input,select,textarea')&&['h','d'].includes(e.key.toLowerCase()))first.setPan(e.key.toLowerCase()==='h')},{signal});
  const fmt=n=>Math.round(n).toLocaleString('en-US');
@@ -1749,17 +1760,17 @@ function areaEditor(m,signal,view){
   ui('clear').disabled=busy||!points.length;ui('find').disabled=points.length<3||busy;ui('undo').disabled=!points.length||busy;
  }
  function draw(){
-  studio?.destroy();studio=null;clear();points=[];drawing=true;ui('new').hidden=true;ui('draw').hidden=false;ui('tools').hidden=true;m.getCanvas().style.cursor='crosshair';
+  present(false);ui('present').hidden=true;studio?.destroy();studio=null;clear();points=[];drawing=true;ui('new').hidden=true;ui('draw').hidden=false;ui('tools').hidden=true;m.getCanvas().style.cursor='crosshair';
   ui('reuse').hidden=!bridge.current;first.sync();outline();
  }
  function frame(data){
   const wide=m.getContainer().clientWidth>820;
-  const [w,s,e,n]=turf.bbox(data.poly),dx=(e-w)*.17,dy=(n-s)*.20;
+  const [w,s,e,n]=turf.bbox(turf.featureCollection([data.poly,...data.sites.map(r=>r.f)])),dx=(e-w)*.15,dy=(n-s)*.18;
   m.fitBounds([w-dx,s-dy,e+dx,n+dy],{duration:0,pitch:42,maxZoom:18.8,padding:{left:40,top:105,right:wide?420:48,bottom:wide?60:Math.round(m.getContainer().clientHeight*.43)}});
  }
  function show(data){
   studio?.destroy();clear();study=data;cache=new Map();drawing=false;
-  ui('new').hidden=false;ui('draw').hidden=true;ui('tools').hidden=false;m.getCanvas().style.cursor='';
+  present(false);ui('present').hidden=false;ui('new').hidden=false;ui('draw').hidden=true;ui('tools').hidden=false;m.getCanvas().style.cursor='';
   src('az-outline',[data.poly]);
   ui('inventory').hidden=true;
   const adapter={
@@ -1776,7 +1787,11 @@ function areaEditor(m,signal,view){
     src('az-parcels',faces);
    }
   };
-  studio=HYDistrictStudio.mount({host:ui('studio'),data,t:turf,adapter,onChange:()=>{render(true)},onSave:()=>bridge.save()});
+  let repaint;
+  studio=HYDistrictStudio.mount({host:ui('studio'),data,t:turf,adapter,onChange:()=>{
+   clearTimeout(repaint);const owner=studio;version++;
+   repaint=setTimeout(()=>{if(!signal.aborted&&owner===studio)render(true)},60);
+  },onSave:()=>bridge.save()});
   frame(data);render(true);
  }
  function start(){
@@ -1807,7 +1822,7 @@ function areaEditor(m,signal,view){
  ui('before').onclick=()=>{studio?.pause();render(false)};
  ui('after').onclick=()=>render(true);
  m.on('click',e=>{
-  if(!m.areaActive||busy)return;
+  if(!m.areaActive||busy||panel.classList.contains('presenting'))return;
   if(drawing){
    if(pan)return;
    if(points.length>=3&&m.project(points[0]).dist(e.point)<10){ui('find').click();return}if(!points.some(pt=>m.project(pt).dist(e.point)<4)){points.push(e.lngLat.toArray());outline()}
@@ -1818,6 +1833,7 @@ function areaEditor(m,signal,view){
   after=proposed;ui('errors').hidden=true;
   for(const name of ['az-land','az-edges','az-shapes','az-ring','az-stop'])m.setLayoutProperty(name,'visibility',proposed?'visible':'none');
   for(const key of ['before','after'])ui(key).setAttribute('aria-pressed',String((key==='after')===after));
+  panel.classList.toggle('baseline',!proposed);
   if(!proposed||!data.plans.size){
    original();src('az-volumes',[]);
    ui('report').textContent=proposed?'No lots assigned. Use Snap to lots and Fill study.':'Existing buildings · reported roof heights';
@@ -1825,6 +1841,7 @@ function areaEditor(m,signal,view){
   }
   const stale=()=>signal.aborted||rev!==version;
   ui('report').textContent='Matching streets and fitting buildings…';
+  if(cache.size>2400)cache.clear();
   data.streets??=studyStreets(t,t.bbox(t.featureCollection(data.rows.map(r=>r.f)))).catch(()=>[]);
   const streets=await data.streets;if(stale())return;
   const features=[],ids=[],audit=new Map(),settings=HYDistrictStudio.state(data),jobs=HYDistrictStudio.jobs(data,t);
@@ -1854,7 +1871,13 @@ function areaEditor(m,signal,view){
     if(!record.sketch){sf+=record.sf;modeled++}
     if(members.length>1)assembled++;
     for(const row of members)ids.push(String(row.source));
-    for(const layer of mass)features.push(t.feature(layer.geometry,{...layer.properties,ink:record.sketch?'#efa333':data.colors.get(d),lot:r.id,district:d}));
+    // Combine identical consecutive floor plates to keep drawing responsive.
+    let prior=null,last='';
+    for(const layer of mass){
+     const signature=JSON.stringify(layer.geometry.coordinates);
+     if(prior&&signature===last&&Math.abs(prior.properties.high-layer.properties.low)<1e-6)prior.properties.high=layer.properties.high;
+     else{prior=t.feature(layer.geometry,{...layer.properties,ink:record.sketch?'#efa333':data.colors.get(d),lot:r.id,district:d});features.push(prior);last=signature}
+    }
    }catch{for(const row of members)audit.set(row.id,{status:'Geometry error'});failed+=members.length}
   }
   if(stale())return;
@@ -1865,7 +1888,7 @@ function areaEditor(m,signal,view){
    ui('errors').hidden=false;
   }
   data.audit=audit;original([...new Set(ids)]);src('az-volumes',features);studio?.metrics();
-  ui('report').textContent=fmt(sf)+' gross sf · '+modeled+' fitted sites'+(assembled?' · '+assembled+' assembled':'')+(sketches?' · '+sketches+' amber sketches excluded':'')+(failed?' · '+failed+' unresolved':'')+(omitted?' · '+omitted+' omitted (3D limit)':'');
+  ui('report').textContent=fmt(sf)+' gross sf · '+modeled+' fitted sites'+(assembled?' · '+assembled+' assembled':'')+(sketches?' · '+sketches+(sketches===1?' amber sketch excluded':' amber sketches excluded'):'')+(failed?' · '+failed+' unresolved':'')+(omitted?' · '+omitted+' omitted (3D limit)':'');
  }
  signal.addEventListener('abort',()=>{lookup?.abort();if(drawing&&!bridge.current)bridge.takeDraft(points);studio?.stash();studio?.destroy();clearMarkers();panel.remove();trigger.remove()},{once:true});
  if(view.area)start();

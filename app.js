@@ -742,9 +742,9 @@ function start(){
  map.on('click',e=>inspectAt(e.latlng));
  setupStudyArea();
  for(const key of ['zoning','landuse']){
-  const check=DOM('layer-'+key),btn=DOM('plan-'+key);
+  const check=DOM('layer-'+key),btn=DOM('plan-'+key);if(!check||!btn)continue;
   const sync=()=>{btn.setAttribute('aria-pressed',String(check.checked));window.areaWorkspace.refresh()};
-  btn.onclick=()=>{check.click();sync()};check.addEventListener('change',sync);sync();
+  btn.onclick=()=>check.click();check.addEventListener('change',sync);sync();
  }
  if(direct){if(!flags.landuse)DOM('plan-landuse').click();setLegendExpanded(false)}
 
@@ -801,30 +801,6 @@ function studyCSV(records){
  };
  const keys=Object.keys(records[0]);
  return [keys,...records.map(r=>keys.map(k=>r[k]))].map(row=>row.map(cell).join(',')).join('\r\n');
-}
-function studyRecords(rows,capacity,screen,draft,incomplete){
- return rows.map(({id,f,part,inside,whole},i)=>{
-  const p=f.properties,l=capacity.lots[i],s=screen.sites[i];
-  const known=v=>Number.isFinite(v)&&v>=0?v:null;
-  const flags=[incomplete&&'Partial inventory',part&&'Clipped capacity only',l.reason,
-   !(Number.isFinite(p.LotArea)&&p.LotArea>0)&&'Measured area',l.change.facility===null&&'Facility unresolved',
-   known(p.BldgArea)===null&&'Missing building area',known(p.UnitsRes)===null&&'Missing units'].filter(Boolean);
-  const record={bbl:id,partial:part,inside_fraction:Math.min(1,inside/whole),lot_sf:known(p.LotArea),analysis_sf:l.size,
-   mapped_zone:p.ZoneDist1??null,mapped_overlay:HYZoning.overlayCodes(p).join('/'),proposed_zone:draft.zone,proposed_overlay:draft.overlay,
-   community_district:p.CD??null,land_use:p.LandUse??null,whole_building_sf:known(p.BldgArea),whole_units:known(p.UnitsRes),
-   soft_site:!s.reason,excluded_reason:s.reason||'',review_flags:flags.join(' | '),pluto_version:p.Version||'Unknown',
-   screened_mapped_du:s.mapped??null,screened_proposed_du:s.proposed??null,
-   incremental_du:s.reason?null:s.proposed-s.mapped,
-   scenario_du_vs_mapped:s.reason?null:(s.proposed-s.mapped)*draft.share/100,
-   min_lot_sf:+draft.minArea,max_util_pct:+draft.maxBuilt,max_units:+draft.maxUnits,wide_band:draft.band,share_pct:+draft.share,sf_per_home:+draft.sfPerHome};
-  for(const k of ['residential','commercial','facility']){
-   record['mapped_'+k+'_sf']=l.change[k]===null?null:l.base[k]*l.size;
-   record['proposed_'+k+'_sf']=l.change[k]===null?null:l.proposed[k]*l.size;
-   record['delta_'+k+'_sf']=l.change[k];
-   record['hypothetical_'+k+'_sf']=l.proposed[k]==null?null:l.proposed[k]*l.size;
-  }
-  return record;
- });
 }
 function clipStudyLot(t,poly,f){
  const hit=t.intersect(t.featureCollection([poly,f]));
@@ -917,7 +893,7 @@ function setupStudyArea(){
   refresh(){studio?.refresh()},
   save(){if(bridge.current)saveScenario(bridge.current)},
   open(){
-   studio?.stash();const c=map.getCenter();
+   if(mode==='loading'){msg.textContent='Finishing lot lookup before switching views…';return}studio?.stash();const c=map.getCenter();
    window.openNeighborhood({camera:{center:[c.lng,c.lat],zoom:map.getZoom()-1,pitch:48},zoomOffset:-1,area:true},()=>{bridge.refresh();studio?.restore();if(bridge.current)frame(bridge.current)},true);
   },
   async lookup(coords,signal){
@@ -1074,14 +1050,14 @@ function setupStudyArea(){
    const {rows,poly,partial,skipped,sources,captured}=data;
    const settings={zone:draft.zone||[...data.plans.values()].find(d=>HYZoning.districtLimits(d,'','no'))||'R7A',overlay:draft.overlay||'',band:draft.band||'no'};
    if(!settings.zone.startsWith('R'))settings.overlay='';
-   for(const [key,value] of Object.entries({minArea:5000,maxBuilt:50,maxUnits:5,sfPerHome:1000,share:100})){const n=Number(draft[key]??value);settings[key]=Number.isSafeInteger(n)&&n>=numericInputs[key][0]&&n<=numericInputs[key][1]?n:value}
+   for(const [key,value] of Object.entries({minArea:5000,maxBuilt:50,maxUnits:5,sfPerHome:1000,share:100})){const n=Number(data.draft?.[key]??draft[key]??value);settings[key]=Number.isSafeInteger(n)&&n>=numericInputs[key][0]&&n<=numericInputs[key][1]?n:value}
    const parcels=rows.map(({f})=>({geometry:f.geometry,properties:Object.fromEntries(studyFields.map(k=>[k,f.properties[k]]))}));
    const payload=JSON.stringify({format:'HY ZOLA',version:1,captured,settings,partial,skipped,boundary:poly.geometry,parcels,sources,scenario:HYDistrictStudio.snapshot(data)});
    if(new Blob([payload]).size>32*1024*1024){fileStatus.textContent='Study too large to reopen. Reduce the boundary.';return}
    studyDownload('json',payload,'application/json');
  }
  function frame(data){
-  const b=L.geoJSON(data.poly).getBounds();
+  const b=L.geoJSON(data.poly).getBounds();for(const r of data.sites||[]){const [w,s,e,n]=window.turf.bbox(r.f);b.extend([s,w]);b.extend([n,e])}
   const wide=map.getSize().x>800;
   if(b.isValid())map.fitBounds(b,{paddingTopLeft:[45,85],paddingBottomRight:wide?[410,50]:[50,Math.round(map.getSize().y*.4)],maxZoom:19,animate:false});
  }
@@ -1094,7 +1070,7 @@ function setupStudyArea(){
    const s=HYDistrictStudio.state(data);Object.assign(s,seed);
    HYDistrictStudio.change(data,[{...seed,kind:'polygon',points:points.map(p=>[p.lng,p.lat])}]);
   }
-  if(!document.querySelector('dialog[open]'))frame(data);
+  
   const host=document.createElement('div'),list=document.createElement('details');
   list.className='plan-lots';results.append(host,list);
   const sketch=L.layerGroup().addTo(layer),committed=L.layerGroup().addTo(layer);
@@ -1143,6 +1119,7 @@ function setupStudyArea(){
   };
   studio=HYDistrictStudio.mount({host,data,t,adapter,onSave:()=>saveScenario(data)});
   bridge.refresh=()=>studio?.refresh();
+  if(!document.querySelector('dialog[open]'))frame(data);
  }
 }
 async function studyStreets(t,[w,s,e,n]){
@@ -1151,210 +1128,4 @@ async function studyStreets(t,[w,s,e,n]){
  const data=await request(url,{...gisParams(bbox,'esriGeometryEnvelope'),where:"Feat_Type = 'Mapped_St'",outFields:'Street_NM,Streetwidth,Feat_Type,Feat_status,Record_ST',returnZ:false,returnM:false},undefined,{timeout:8000});
  if(HYGeo.incomplete(data))return [];
  return data.features.map(line=>({line,box:t.bbox(line)}));
-}
-function areaScenario(rows,list,draft,incomplete,files){
- const box=document.createElement('section');
- box.id='area-capacity';
- box.innerHTML='<strong>Proposed zoning</strong><div class="ac-selects"><label>District<select id="ac-zone"></select></label><label>Overlay<select id="ac-overlay"></select></label></div>'+
- '<label>Wide-street assumption<select id="ac-band"><option value="no">No wide-street increase</option><option value="yes">All within 100 ft of a wide street</option></select></label>'+
- '<div id="ac-report" aria-live="polite"></div>';
- const zone=box.querySelector('#ac-zone'),overlay=box.querySelector('#ac-overlay'),band=box.querySelector('#ac-band'),report=box.querySelector('#ac-report');
- zone.add(new Option('Choose…',''));
- for(const [name,items] of [['Residence',Object.keys(HYZoning.standardFAR)],['Commercial',HYZoning.districts.slice()],['Manufacturing',Object.keys(HYZoning.manufacturingFAR)]]){
-  const group=document.createElement('optgroup');group.label=name;
-  for(const code of items.sort((a,b)=>a.localeCompare(b,'en',{numeric:true})))group.append(new Option(code,code));
-  zone.append(group);
- }
- overlay.add(new Option('None',''));
- for(const type of ['C1','C2'])for(let i=1;i<=5;i++)overlay.add(new Option(type+'-'+i,type+'-'+i));
- zone.value=draft.zone||'';overlay.value=draft.overlay||'';band.value=draft.band||'no';
- const fmt=v=>Number.isFinite(v)?Math.round(v).toLocaleString('en-US'):'—';
- const signed=v=>Number.isFinite(v)&&Math.round(v)>0?'+'+fmt(v):fmt(v);
- const names={residential:'Residential',commercial:'Commercial',facility:'Community facility'};
- const panel=document.createElement('section');panel.id='soft-sites';box.append(panel);
- panel.innerHTML='<strong>Soft sites · Housing potential</strong><p>Illustrative assumptions · Whole lots only</p><div class="soft-grid"></div><div role="status"></div>';
- const controls={},status=panel.lastElementChild;
- for(const [key,title,start,min,max] of [
-  ['minArea','Minimum lot sf',5000,0],['maxBuilt','Max utilization %',50,0,100],
-  ['maxUnits','Max existing homes',5,0],['sfPerHome','Residential sf/home',1000,1],
-  ['share','Share realized %',100,0,100]]){
-  const label=document.createElement('label'),input=document.createElement('input');
-  label.textContent=title;
-  Object.assign(input,{type:'number',required:true,min,id:'soft-'+key,value:draft[key]??start});
-  input.max=max??numericInputs[key][1];draft[key]=input.value;
-  controls[key]=input;label.append(input);panel.querySelector('.soft-grid').append(label);
-  input.oninput=()=>{draft[key]=input.value;render()};
- }
- const method=document.createElement('details');
- method.innerHTML='<summary>How estimates work</summary>Utilization compares existing gross building area with proposed standard residential capacity. Lots must gain homes and pass all filters. Transport, institutional, open space, unresolved zoning and missing data are excluded. Each case assumes all residential floor area, rounding down per lot. Mapped baseline retains at least existing homes. Share realized scales both differences evenly across the same sites. No building fit, timing, market or displacement analysis. This is a sensitivity test, not a forecast.';
- panel.append(method);
- const summaryPanel=document.createElement('div');summaryPanel.id='study-summary';panel.before(summaryPanel);
- const ledger=document.createElement('details');ledger.id='study-ledger';box.append(ledger);
- let sort='bbl',direction=1,cacheKey,cached;
- function render(){
-  summaryPanel.replaceChildren();ledger.replaceChildren();ledger.hidden=true;files(null);
-  const d=zone.value;
-  overlay.disabled=!d.startsWith('R');if(overlay.disabled)overlay.value='';
-  band.disabled=!d;
-  Object.assign(draft,{zone:d,overlay:overlay.value,band:band.value});
-  report.replaceChildren();
-  for(const el of list.querySelectorAll('.ac-lot'))el.remove();
-  panel.hidden=!d;
-  for(const row of rows)if(row.highlighted){
-   row.highlighted=false;row.shape.setStyle({fillColor:row.part?'#b45309':'#00796b',fillOpacity:.36});
-  }
-  if(!d)return;
-  const key=[d,overlay.value,band.value].join('|');
-  if(cacheKey!==key){cached=HYZoning.areaCapacity(rows,d,overlay.value,band.value);cacheKey=key}
-  const a=cached;
-  function note(value,cls=''){const p=document.createElement('p');p.textContent=value;p.className=cls;report.append(p)}
-  if(incomplete)note('Partial inventory · Only retrieved lots are included.','incomplete');
-  note(d+(overlay.value?' / '+overlay.value:'')+' · '+fmt(a.area)+' sf modeled land','ac-title');
-  if(a.target.conditional)note('MIH mapping review required. Hypothetical ceilings only. Capacity changes and housing estimates are unavailable.','incomplete');
-  note('Hypothetical proposal across '+rows.length+' lots · Independent ceilings, not additive.');
-  const cards=document.createElement('div');cards.className='ac-cards';report.append(cards);
-  for(const [k,label] of Object.entries(names)){
-   const card=document.createElement('div'),n=document.createElement('strong');
-   n.textContent=fmt(a.totals[k].all)+' sf';
-   card.append(label,n,k==='facility'&&a.target.variableFacility?'By CD · §33-121':(a.target[k]??'—')+' FAR');cards.append(card);
-  }
-  note('Theoretical capacity · Comparable clipped land only','ac-title');
-  if(a.review)note(a.review+' lots excluded from comparisons. See Inspect lots for reasons.','incomplete');
-  const table=document.createElement('table');
-  table.innerHTML='<thead><tr><th>Use · sf</th><th>Mapped</th><th>Proposed</th><th>Change</th></tr></thead>';
-  const body=table.createTBody();
-  for(const [k,label] of Object.entries(names)){
-   const t=a.totals[k],tr=body.insertRow();
-   for(const v of [label+' ('+t.n+')',fmt(t.n?t.mapped:null),fmt(t.n?t.proposed:null),signed(t.delta)+(t.mapped>0?' ('+(100*t.delta/t.mapped).toFixed(1)+'%)':'')])tr.insertCell().textContent=v;
-  }
-  report.append(table);
-  note('Counts in parentheses show comparable lots. Dashes mean unavailable. Changes use unrounded values.');
-  const details=document.createElement('details'),summary=document.createElement('summary');
-  summary.textContent='Calculation assumptions';
-  details.append(summary,'Each use FAR × reported lot area × share inside. '+a.estimated+' lots use measured area instead. The chosen district and overlay replace existing designations inside the polygon. Mapped baseline comparisons require a spatial match to PLUTO with a single district and either no overlay or a full overlay; unresolved, partial, overlapping or special/MIH/limited-height cases are flagged. Intersections permit at most 0.1 m² and 0.1% boundary tolerance. Residential uses standard FAR. Both cases use the selected street assumption. A zero for residential or commercial means no general capacity modeled for that use. Underlying district estimates exclude special rules, bonuses, building fit, development rights and eligibility checks. These are zoning scenarios, not projected construction or net additions to existing buildings.');
-  report.append(details);
-  status.replaceChildren();
-  const valid=Object.values(controls).every(input=>input.validity.valid&&Number.isSafeInteger(input.valueAsNumber));
-  const screen=valid?HYZoning.screenHousing(rows,a,Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.valueAsNumber]))):null;
-  if(screen){
-   const records=studyRecords(rows,a,screen,draft,incomplete);
-   files(records);
-   const total=a.totals.residential;
-   const screened=records.filter(r=>r.soft_site);
-   const sum=k=>screened.reduce((n,r)=>n+r[k],0);
-   const summary=document.createElement('strong');
-   summary.textContent=screen.count+' soft sites · '+(rows.length-screen.count)+' excluded · '+a.review+' zoning reviews';
-   summaryPanel.append(summary);
-   const line=value=>{const p=document.createElement('p');p.textContent=value;summaryPanel.append(p)};
-   line('Standard residential ZFA · '+total.n+' comparable tax lots including clipped portions · '+fmt(total.n?total.mapped:null)+' → '+fmt(total.n?total.proposed:null)+' sf ('+signed(total.delta)+')');
-   if(screen.count){
-    line('Screened whole lots · '+fmt(sum('mapped_residential_sf'))+' → '+fmt(sum('proposed_residential_sf'))+' sf · '+signed(sum('delta_residential_sf'))+' sf');
-    line('Illustrative at '+draft.share+'% · '+signed(screen.uplift)+' homes vs mapped · '+signed(screen.net)+' vs observed');
-   }
-   line('Tax lots may differ from legal zoning lots. Modeled gross area may differ from zoning floor area (ZFA). No forecast or CEQR scenario.');
-   const head=document.createElement('summary');head.textContent='Parcel results & FAR sources';
-   const wrap=document.createElement('div'),table=document.createElement('table');
-   wrap.append(table);ledger.append(head,wrap);ledger.hidden=false;
-   const header=table.createTHead().insertRow(),body=table.createTBody();
-   function populate(){
-    body.replaceChildren();
-    const order=records.map((_,i)=>i).sort((i,j)=>{
-     const x=records[i][sort],y=records[j][sort];
-     return x==null?y==null?0:1:y==null?-1:direction*(typeof x==='number'?x-y:String(x).localeCompare(String(y)));
-    });
-    for(const i of order){
-     const r=records[i],tr=body.insertRow();
-     const trace=document.createElement('details'),heading=document.createElement('summary');
-     heading.textContent=r.bbl;trace.append(heading);tr.insertCell().append(trace);
-     trace.ontoggle=()=>{
-      if(!trace.open||trace.childElementCount>1)return;
-      const l=a.lots[i];
-      const info=document.createElement('p');
-      info.textContent=(r.lot_sf>0?r.lot_sf+' sf × '+(100*r.inside_fraction).toFixed(3)+'%':'Measured intersection')+' · CD '+(r.community_district??'unknown')+' · '+(r.review_flags||'Limited map check only');
-      trace.append(info);
-      for(const [label,code,o,rates] of [['Mapped',r.mapped_zone,r.mapped_overlay,l.base],['User proposal',d,draft.overlay,l.proposed]]){
-       const title=document.createElement('strong');title.textContent=label+' · '+(code||'unknown')+' '+o+(rates?.eq&&rates.eq!==code?' → '+rates.eq:'');trace.append(title);
-       for(const c of HYZoning.capacityTrace(code,o,draft.band,l.size,rates)){
-        const p=document.createElement('p');
-        p.textContent=c.condition+' · '+(c.sf===null?'Unavailable':c.far+' FAR × '+l.size.toFixed(2)+' sf = '+fmt(c.sf)+' sf')+' · '+c.status+' ';
-        if(c.href){const link=document.createElement('a');link.href=c.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent='ZR §'+c.section;p.append(link)}
-        trace.append(p);
-       }
-      }
-      trace.append('Street band is a user assumption. Separate alternatives. Qualifying housing and mixed-use eligibility excluded.');
-     };
-     for(const value of [fmt(r.whole_units),fmt(r.mapped_residential_sf),fmt(r.proposed_residential_sf),signed(r.delta_residential_sf),r.excluded_reason||'Soft site'])tr.insertCell().textContent=value;
-    }
-   }
-   for(const [field,name] of [['bbl','BBL / FAR'],['whole_units','Units'],['mapped_residential_sf','Mapped sf'],['proposed_residential_sf','Proposed sf'],['delta_residential_sf','Δ sf'],['excluded_reason','Screen']]){
-    const b=document.createElement('button');b.textContent=name+' ↕';
-    b.onclick=()=>{direction=sort===field?-direction:1;sort=field;populate()};header.insertCell().append(b);
-   }
-   ledger.ontoggle=()=>{if(ledger.open&&!body.rows.length)populate()};
-   if(ledger.open)populate();
-  }
-  function line(message){const el=document.createElement('p');el.textContent=message;status.append(el)}
-  if(!valid)line('Enter whole numbers within the indicated limits. Percentages must be 0–100.');
-  else if(a.target.conditional)line('Housing estimates withheld pending proposed MIH mapping review.');
-  else if(a.review===rows.length)line('Housing estimates unavailable. All lots require review.');
-  else{
-   line((incomplete?'Partial inventory · ':'')+screen.count+' of '+rows.length+' lots qualify · Purple on map');
-   if(screen.count){
-    line('Homes at full buildout · Existing '+fmt(screen.existing)+' / Mapped '+fmt(screen.mapped)+' / Proposed '+fmt(screen.proposed));
-    line('At '+controls.share.value+'% realization · '+signed(screen.net)+' homes vs today · '+signed(screen.uplift)+' vs mapped baseline');
-    const preview=document.createElement('button');
-    preview.id='soft-preview';preview.textContent='View full buildout in 3D';
-    status.append(preview);
-    line('Tap a 3D proposal for assumptions. Purple · Street walls along matched frontages, width-based setbacks and modeled yards. Assumes attached housing, ordinary sites and 10 ft floors. Amber · Generic inset sketch where frontage or bulk is unresolved. Check actual street lines, exceptions and site conditions. Realization % affects totals only.');
-    preview.onclick=async()=>{
-     preview.disabled=true;preview.textContent='Matching mapped streets…';
-     const limits=HYZoning.districtLimits(d,overlay.value,band.value);
-     const features=[],ids=[];
-     const bounds=window.turf.bbox(window.turf.featureCollection(rows.map(r=>r.hit)));
-     const streets=await studyStreets(window.turf,bounds).catch(()=>[]);
-     const stale=()=>!preview.isConnected||panel.hidden||DOM('area-panel').hidden;
-     function reset(){preview.disabled=false;preview.textContent='View full buildout in 3D'}
-     if(stale())return reset();
-     let fitted=0,budget=0,matched=0,processed=0;
-     for(let i=0;i<rows.length;i++){
-      if(screen.sites[i].reason)continue;
-      const f=rows[i].f,sf=a.lots[i].size*a.target.residential;
-      budget+=sf;
-      try{
-       const layers=HYZoning.frontageSite(window.turf,f,limits,a.lots[i].size,streets)??HYZoning.sketchSite(window.turf,f,limits,sf);
-       const fit=layers.reduce((n,l)=>n+l.properties.sf,0);
-       const roof=layers.reduce((h,l)=>Math.max(h,l.properties.high/.3048),0);
-       for(const l of layers)Object.assign(l.properties,{fit,roof,ceiling:sf,homes:screen.sites[i].proposed});
-       if(layers[0]?.properties.matched)matched++;
-       if(layers.length){
-        features.push(...layers);ids.push(String(f.properties.BBL));
-        fitted+=fit;
-       }
-      }catch{ /* Unusable geometry stays in the reported denominator. */ }
-      if(++processed%5===0){
-       preview.textContent='Modeling '+processed+' / '+screen.count;
-       await new Promise(resolve=>setTimeout(resolve,0));
-       if(stale())return reset();
-      }
-     }
-     reset();
-     if(!features.length){preview.textContent='No complete floor plates fit';preview.disabled=true;return}
-     const scenario={features,ids,bounds,title:d+' · '+ids.length+' of '+screen.count+' soft sites'+(incomplete?' · Partial inventory':''),
-      label:fmt(fitted)+' of '+fmt(budget)+' sf fit · '+matched+' frontage matched (purple) · '+(ids.length-matched)+' generic (amber)'};
-     window.openNeighborhood({scenario,zoomOffset:0,camera:{center:[map.getCenter().lng,map.getCenter().lat],zoom:16,pitch:48}},()=>{});
-    };
-   }else line('Inspect lots for exclusion reasons.');
-  }
-  const buttons=list.querySelectorAll('button');
-  a.lots.forEach((lot,i)=>{
-   const detail=document.createElement('small');detail.className='ac-lot';
-   detail.textContent=fmt(lot.size)+' sf land · '+(lot.reason?lot.reason+' · No comparison':'Change in sf · Res '+signed(lot.change.residential)+' / Comm '+signed(lot.change.commercial)+' / CF '+signed(lot.change.facility));
-   const site=screen?.sites[i];
-   if(site&&!site.reason){rows[i].highlighted=true;rows[i].shape.setStyle({fillColor:'#7728cb',fillOpacity:.76})}
-   if(site)detail.textContent+=' · '+(site.reason?'Excluded · '+site.reason:'Soft site · '+site.existing+' existing / '+site.mapped+' mapped / '+site.proposed+' proposed homes');
-   buttons[i].append(detail);
-  });
- }
- for(const input of [zone,overlay,band])input.onchange=render;
- render();return box;
 }
