@@ -38,3 +38,21 @@ test('slivers rejected, fitted floors supported, no residual rooftop or gaps',()
  }
  assert.equal(ds.fitSite(t,{...lot(),split:true},'R7A','',{},[]).allowSketch,false);
 });
+test('exclusion retains zoning, selective assembly, history and reload',()=>{
+ const rows=[0,50,100,150,200].map(x=>lot(x)),ids=rows.map(r=>r.id),data={rows};
+ ds.change(data,[{kind:'lots',ids,zone:'R7A'}]);
+ ds.change(data,data.studio.ops);
+ Object.assign(data.studio,{groups:[ids.slice(0,3)],excluded:[ids[4]]});
+ ds.derive(data,t);
+ assert.equal(data.plans.size,5);assert.equal(ds.estimate(data).units,80);
+ const restored=ds.restore({rows},ds.snapshot(data),t);
+ const jobs=ds.jobs(restored,t);
+ assert.equal(jobs.length,2);assert.equal(jobs.find(j=>j.members.length===3).r.f.properties.LotArea,15000);
+ ds.history(data,false);ds.derive(data,t);assert.equal(ds.estimate(data).units,100);
+ ds.history(data,true);ds.derive(data,t);assert.equal(ds.estimate(data).sf,80000);
+});
+test('vertex and segment snapping',()=>{
+ const p=([x,y])=>({x,y}),f=t.bboxPolygon([0,0,60,60]);
+ assert.deepEqual(ds.snap([2,3],p,[['Lot',f]]).point,[0,0]);
+ assert.deepEqual(ds.snap([31,4],p,[['Proposal',f]]).point.map(n=>+n.toFixed(9)),[31,0]);
+});

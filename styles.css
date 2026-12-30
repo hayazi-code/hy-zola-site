@@ -1137,3 +1137,5 @@
 .ds-key,.ds-inspect{font-size:12px;line-height:1.45;padding:7px;background:#eff5f9;border-left:3px solid #8ca4bc}
 .ds-key b{color:#844900;background:#ffe4ad;padding:1px 3px}
 .ds-inspect{white-space:pre-line;overflow-wrap:anywhere;max-height:195px;overflow:auto;border-color:#007f82}
+.ds-snap{position:absolute;pointer-events:none;z-index:995;transform:translate(-6px,-50%);font:600 12px system-ui;background:#133858;color:white;border-radius:8px;padding:3px 7px 3px 0}
+.ds-snap:before{content:"";display:inline-block;width:10px;height:10px;border:2px solid white;border-radius:50%;background:#00bcea;margin-right:5px}

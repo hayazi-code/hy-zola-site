@@ -27,7 +27,12 @@ function validate(data,raw,t){
   if(op.kind!=='lots'||!Array.isArray(op.ids)||op.ids.length>5000||op.ids.some(id=>typeof id!=='string'||!ids.has(id)))throw Error('Invalid lot selection');
   return {kind:'lots',zone:op.zone,overlay,method,ids:[...new Set(op.ids)]};
  });
- return {...settings(raw),ops,zone:raw.zone,undo:[],redo:[]};
+ const cfg=settings(raw),used=new Set();
+ for(const list of [cfg.excluded,cfg.included,...cfg.groups]){
+  if(!Array.isArray(list)||list.length>ids.size||list.some(id=>!ids.has(id)||used.has(id)))throw Error('Invalid site membership');
+  if(cfg.groups.includes(list))list.forEach(id=>used.add(id));
+ }
+ return {...cfg,ops,zone:raw.zone,undo:[],redo:[]};
 }
 function derive(data,t){
  const s=state(data),plans=data.plans=new Map(),overlays=data.overlays=new Map(),hits=[],sites=data.sites=[],parts=new Map();
@@ -91,7 +96,22 @@ function derive(data,t){
  for(const r of whole)if(plans.has(r.id)&&!assigned.has(r.id))sites.push({...r,source:r.id,part:false,hit:r.f,inside:r.whole,frac:1});
  data.colors??=new Map();
  for(const d of plans.values())if(!data.colors.has(d))data.colors.set(d,palette[data.colors.size%palette.length]);
+ data.faces=sites;
  data.assigned=new Set(sites.map(r=>r.source));
+ data.excluded=new Set(s.excluded);
+ data.sites=sites.filter(r=>!data.excluded.has(r.source));
+ // Explicit study sites outside amendments retain their mapped district.
+ for(const id of s.included){
+  const r=byId.get(id);
+  if(!r||data.assigned.has(id)||data.excluded.has(id))continue;
+  const p=r.f.properties,codes=HYZoning.overlayCodes(p);
+  const valid=!p.ZoneDist2&&p.SplitZone!=='Y'&&codes.length<=1&&overlayOK(p.ZoneDist1,codes[0]);
+  plans.set(id,valid&&districts.includes(p.ZoneDist1)?p.ZoneDist1:'Unverified');
+  if(valid&&codes.length)overlays.set(id,codes[0]);
+  data.sites.push({...r,source:id,hit:r.f,inside:r.whole,part:false,frac:1,mapped:true});
+ }
+ data.selected??=new Set();
+ data.membership=new Map(s.groups.flatMap((g,i)=>g.map(id=>[id,i])));
  return hits;
 }
 const opMemo=new WeakMap();
@@ -99,18 +119,22 @@ function jobs(data,t){
  const s=state(data),out=[],groups=new Map();
  for(const r of data.sites){
   const d=data.plans.get(r.id),o=data.overlays.get(r.id)||'';
-  if(!s.merge||r.split){out.push({r,d,o,members:[r]});continue}
-  const k=[String(r.source).slice(0,6),d,o].join('/');
+  const group=data.membership.get(r.source);
+  if((group==null&&!s.merge)||r.split){out.push({r,d,o,members:[r]});continue}
+  const k=[group,String(r.source).slice(0,6),d,o].join('/');
   if(!groups.has(k))groups.set(k,[]);
   groups.get(k).push(r);
  }
  for(const group of groups.values()){
   const first=group[0],d=data.plans.get(first.id),o=data.overlays.get(first.id)||'';
   const solo=r=>out.push({r,d,o,members:[r]});
+  const index=data.membership.get(first.source);
+  if(index!=null&&group.length!==s.groups[index].length){group.forEach(solo);continue}
   if(group.length===1){solo(first);continue}
   const pending=[];
   try{
    const merged=t.flatten(t.union(fc(group.map(r=>r.f))));
+   if(index!=null&&merged.features.length!==1)throw Error('Disconnected');
    const taken=new Set();
    for(const f of merged.features){
     const members=group.filter(r=>!taken.has(r)&&t.booleanPointInPolygon(r.studioPoint,f));
@@ -142,14 +166,15 @@ function estimate(data){
 function snapshot(data){const s=state(data);return {...settings(s),ops:copy(s.ops),zone:s.zone}}
 function restore(data,raw,t){data.studio=validate(data,raw,t);derive(data,t);return data}
 function change(data,ops){
- const s=state(data);if(ops.length>1000)throw Error('Scenario has too many actions; clear an action first.');s.undo.push(s.ops);if(s.undo.length>50)s.undo.shift();s.ops=ops;s.redo=[];
+ const s=state(data);if(ops.length>1000)throw Error('Scenario has too many actions; clear an action first.');s.undo.push(checkpoint(s));if(s.undo.length>50)s.undo.shift();s.ops=ops;s.redo=[];
 }
-function history(data,redo){const s=state(data),from=redo?s.redo:s.undo,to=redo?s.undo:s.redo;if(!from.length)return;to.push(s.ops);s.ops=from.pop()}
+function checkpoint(s){return {ops:s.ops,excluded:s.excluded,included:s.included,groups:s.groups,merge:s.merge,tod:s.tod}}
+function history(data,redo){const s=state(data),from=redo?s.redo:s.undo,to=redo?s.undo:s.redo;if(!from.length)return;to.push(checkpoint(s));Object.assign(s,from.pop())}
 const forms={standard:'Full footprint',slim:'Slender',podium:'Stepped',low:'Lower rise'};
 const targets=['R6A','R7A','R7X','R8A','R9A','R10'];
 const supports=d=>Object.hasOwn(HYZoning.standardFAR,d)||Object.hasOwn(lowFAR,d);
 const overlayOK=(d,o)=>!o||supports(d)&&/^C[12]-[1-5]$/.test(o);
-function defaults(){return {method:'snap',merge:false,unit:1000,concept:true,form:'standard',overlay:'',strict:true,tod:false,radius:.25,target:'R8A',stations:[]}}
+function defaults(){return {excluded:[],included:[],groups:[],method:'snap',merge:false,unit:1000,concept:true,form:'standard',overlay:'',strict:true,tod:false,radius:.25,target:'R8A',stations:[]}}
 function settings(raw){
  const a={...defaults(),...raw};
  if(!['snap','exact','inside'].includes(a.method)||typeof a.merge!=='boolean'||typeof a.concept!=='boolean'||!Number.isFinite(a.unit)||a.unit<200||a.unit>5000||!Object.hasOwn(forms,a.form)||typeof a.strict!=='boolean'||typeof a.tod!=='boolean'||![.25,.5,.75].includes(a.radius)||!targets.includes(a.target)||!overlayOK(a.zone,a.overlay)||!Array.isArray(a.stations)||a.stations.length>600)throw Error('Invalid settings');
@@ -157,7 +182,8 @@ function settings(raw){
   if(!Array.isArray(v)||v.length!==3||!Number.isFinite(v[0])||!Number.isFinite(v[1])||v[0]<-74.4||v[0]>-73.6||v[1]<40.45||v[1]>40.95||typeof v[2]!=='string'||v[2].length>120)throw Error('Invalid station');
   return v.slice()
  });
- return {method:a.method,merge:a.merge,unit:a.unit,concept:a.concept,form:a.form,overlay:a.overlay,strict:true,tod:a.tod,radius:a.radius,target:a.target,stations};
+ if(!Array.isArray(a.groups)||a.groups.length>2500)throw Error('Invalid assemblages');
+ return {excluded:a.excluded,included:a.included,groups:a.groups,method:a.method,merge:a.merge,unit:a.unit,concept:a.concept,form:a.form,overlay:a.overlay,strict:true,tod:a.tod,radius:a.radius,target:a.target,stations};
 }
 async function fetchStops(t,data,signal){
  const [w,s,e,n]=t.bbox(data.poly);
@@ -220,7 +246,7 @@ function records(data){
   const meta=data.transit.get(r.id),audit=data.audit?.get(r.id);
   const screen=data.draft||{},vUnits=p.UnitsRes,rate=screen.share??100;
   const eligible=!r.split&&r.regulatory&&!r.regulatory.reason&&res>0&&p.LotArea>0&&Number.isFinite(vUnits)&&vUnits>=0&&Number.isFinite(p.BldgArea)&&p.BldgArea>=0&&/^(0[1-6]|10|11)$/.test(String(p.LandUse).padStart(2,'0'))&&!p.ZoneDist2&&p.SplitZone!=='Y'&&!p.SPDist1&&p.LotArea>=Number(screen.minArea??5000)&&vUnits<=Number(screen.maxUnits??5)&&p.BldgArea*100<=size*res*Number(screen.maxBuilt??50)&&Math.floor(size*res/s.unit)>vUnits;
-  const flags=[r.split?'Exact portion only. Verify split-lot rules':'',audit?.site?'Hypothetical assemblage. Gross sf prorated by area':'',data.partial||data.skipped?'Incomplete inventory':'',!r.regulatory?'Geography unchecked':r.regulatory.reason,low?'Standard FAR only':!l?'Map only':baseLow!=null?'Low-density baseline FAR only':v?.reason,conditional?'MIH mapping required':'',o?'Full-lot overlay assumed. Check use and depth':'',!(p.LotArea>0)?'Measured area':'',meta?.boost?'Hypothetical TOD':''].filter(Boolean);
+  const flags=[r.mapped?'Included at mapped zoning':r.part||data.index.get(r.source)?.part?'Crosses study edge':'',l?.variable?'Wide-street uplift omitted':'',r.split?'Exact portion only. Verify split-lot rules':'',audit?.site?'Hypothetical assemblage. Gross sf prorated by area':'',data.partial||data.skipped?'Incomplete inventory':'',!r.regulatory?'Geography unchecked':r.regulatory.reason,low?'Standard FAR only':!l?'Map only':baseLow!=null?'Low-density baseline FAR only':v?.reason,conditional?'MIH mapping required':'',o?'Full-lot overlay assumed. Check use and depth':'',!(p.LotArea>0)?'Measured area':'',meta?.boost?'Hypothetical TOD':''].filter(Boolean);
   const sf=n=>n==null?null:n*size;
   out.push({bbl:String(r.source),piece:r.id,screen_candidate:!!eligible,screen_net_units:eligible?(Math.floor(size*res/s.unit)-vUnits)*rate/100:0,lot_fraction:r.frac,assumed_sf_per_unit:s.unit,capacity_unit_equivalents:res==null?null:sf(res)/s.unit,modeled_unit_equivalents:audit?.sf==null||audit.sketch?null:audit.sf/s.unit,assembly:audit?.site||'',mapped_district:p.ZoneDist1||'',mapped_overlay:HYZoning.overlayCodes(p).join('/'),proposed_district:d,proposed_overlay:o,lot_sf:size,standard_residential_far:res,standard_commercial_far:com,industrial_far:l?.industrial??null,community_facility_far:cf,residential_zfa_sf:sf(res),commercial_zfa_sf:sf(com),industrial_zfa_sf:sf(l?l.industrial??0:null),facility_zfa_sf:sf(cf),mapped_residential_zfa_sf:sf(base),delta_residential_zfa_sf:base!=null&&res!=null?sf(res-base):null,existing_building_sf:r.split?null:p.BldgArea??null,existing_units:r.split?null:p.UnitsRes??null,review:[...new Set(flags)].join(' | '),tod:!!meta?.boost,prior_zone:meta?.prior||'',station:meta?.name||'',distance_miles:meta?.distance??null,radius_miles:s.tod?s.radius:null,form:forms[s.form],unrealized_residential_far:audit?.unrealized==null?null:audit.unrealized/size,unrealized_residential_sf:audit?.unrealized??null,amber_envelope_sf:audit?.envelopeSF??null,fit:audit?.status||'Not evaluated',gross_sf:audit?.sf??null,roof_ft:audit?.roof??null,wall_ft:audit?.wall??null,street_ft:audit?.width??null,setback_ft:audit?.step??null,base_max_ft:l?.residential&&!l.low?l.standard[0]:null,roof_max_ft:l?.residential&&!l.low?l.standard[1]:null});
  }
@@ -269,6 +295,41 @@ function starter(box,seed,onPan){
  $('[data-tool=draw]').onclick=()=>setPan(false);$('[data-tool=pan]').onclick=()=>setPan(true);
  sync();return {sync,setPan};
 }
+// Compare in CSS pixels. Keep exact source vertices and interpolate along the
+// original geographic segment so two adjacent proposals share an edge.
+function snap(coord,project,features){
+ const p=project(coord);
+ let best=null,score=11;
+ for(const [label,f] of features){
+  const g=f.geometry;
+  if(!g)continue;
+  for(const polygon of g.type==='Polygon'?[g.coordinates]:g.coordinates){
+   for(const ring of polygon){
+    let a=project(ring[0]);
+    for(let i=1;i<ring.length;i++){
+     const b=project(ring[i]),x=b.x-a.x,y=b.y-a.y;
+     const u=Math.max(0,Math.min(1,((p.x-a.x)*x+(p.y-a.y)*y)/(x*x+y*y||1)));
+     const vertex=Math.hypot(p.x-b.x,p.y-b.y);
+     const d=vertex<=9?vertex-10:Math.hypot(p.x-a.x-u*x,p.y-a.y-u*y);
+     if(d<score){
+      score=d;
+      best={point:vertex<=9?ring[i].slice(0,2):[0,1].map(k=>ring[i-1][k]+u*(ring[i][k]-ring[i-1][k])),
+       label:label+(vertex<=9?' vertex':' edge'),segment:[ring[i-1],ring[i]]};
+     }
+     a=b;
+    }
+   }
+  }
+ }
+ return best;
+}
+function guide(surface,project){
+ const badge=document.createElement('span');badge.className='ds-snap';badge.hidden=true;surface.append(badge);
+ return hit=>{
+  badge.hidden=!hit;
+  if(hit){const p=project(hit.point);badge.style.left=p.x+'px';badge.style.top=p.y+'px';badge.textContent=hit.label}
+ };
+}
 function mount({host,data,t,adapter,onChange,onSave}){
  const s=state(data),root=document.createElement('section');root.className='ds-studio';
  root.innerHTML=`
@@ -277,6 +338,10 @@ function mount({host,data,t,adapter,onChange,onSave}){
  <div class="ds-title"><span class="ds-count"></span><label><input class="ds-unit" type="number" min="200" max="5000" step="25"> sf / unit</label></div>
  <div class="ds-inspect" hidden></div>
  <div class="ds-row ds-tools"><button data-action="select">Select</button><button data-action="draw" title="Draw or resume a polygon (D)">✎ Draw</button><button data-action="paint" title="Drag over lots (B)">Brush</button><button data-action="pan" title="Pan (H) or hold Space">✥ Pan</button></div>
+ <div class="ds-sites">
+ <div class="ds-row"><button data-action="include">Include</button><button data-action="exclude">Exclude</button><button data-action="clear">Clear selection</button></div>
+ <div class="ds-row"><button data-action="join">Assemble</button><button data-action="remove">Remove lot</button><button data-action="dissolve">Dissolve</button></div>
+ <small class="ds-site-status"></small></div>
  <div class="ds-edit" hidden><span class="ds-draft-status"></span><div class="ds-row"><button data-action="vertex">Undo point</button><button class="ds-primary" data-action="finish">Finish</button><button data-action="cancel">Discard</button></div></div>
  <div class="ds-row ds-history"><button data-action="undo">↶ Undo</button><button data-action="redo">↷ Redo</button><button data-action="reset">Clear plan</button></div>
  <div class="ds-swatches"></div>`+choices+`
@@ -336,6 +401,17 @@ function mount({host,data,t,adapter,onChange,onSave}){
  }
  token($('.ds-token'),()=>zone.value);$('.ds-token').onclick=()=>btn('paint').click();
  const surface=adapter.surface;
+ const guidePoint=adapter.guide;
+ function nearby(coord){
+  const [x,y]=coord,features=[];
+  for(const r of data.rows){
+   const [w,s,e,n]=r.box;
+   if(x>=w-.0002&&x<=e+.0002&&y>=s-.0002&&y<=n+.0002)features.push(['Lot',r.f]);
+  }
+  for(const f of data.sources?.zoning||[])features.push(['Zoning',f]);
+  for(const op of s.ops)if(op.points)features.push(['Proposal',{geometry:{type:'Polygon',coordinates:[[...op.points,op.points[0]]]}}]);
+  return snap(coord,adapter.project,features);
+ }
  function drag(e){if(dragZone!==null){e.preventDefault();e.dataTransfer.dropEffect='copy'}}
  function drop(e){
   if(dragZone===null||root.closest('.presenting'))return;
@@ -376,6 +452,9 @@ function mount({host,data,t,adapter,onChange,onSave}){
   painting=null;
  }
  const events=new AbortController();
+ surface.addEventListener('pointermove',e=>{
+  if(mode==='draw'&&!pending)guidePoint(e.altKey?null:nearby(adapter.coord(e)));
+ },{signal:events.signal});
  for(const [k,fn] of Object.entries({pointerdown:down,pointermove:stroke,pointerup:up,pointercancel:up,lostpointercapture:up}))surface.addEventListener(k,fn,{capture:true,signal:events.signal});
  async function transit(){
   lookup?.abort();s.tod=tod.checked;loading=false;
@@ -399,15 +478,15 @@ function mount({host,data,t,adapter,onChange,onSave}){
  unit.onchange=()=>{unit.value=s.unit;onChange?.(true)};
  zone.onchange=()=>choose(zone.value);overlay.onchange=()=>choose(zone.value);
  function setMode(next){
-  up();mode=next;root.dataset.mode=mode;
+  guidePoint(null);up();mode=next;root.dataset.mode=mode;
   for(const a of ['select','paint','draw','pan'])btn(a).setAttribute('aria-pressed',String((mode||'pan')===a));
   $('.ds-edit').hidden=mode!=='draw'&&!points.length;adapter.mode(mode);
   if(!points.length)adapter.draft([],()=>{});
   if(mode==='draw')draft();
  }
  function draft(){
-  adapter.draft(points,(i,p)=>{points[i]=p;draft()});
-  $('.ds-draft-status').textContent=points.length+' points · '+(points.length<3?'click to add corners':'drag to adjust, Enter to apply');
+  adapter.draft(points,(i,p)=>{points[i]=nearby(p)?.point||p;draft()});
+  $('.ds-draft-status').textContent=points.length+' points · '+(points.length<3?'Shift-click traces an edge · Alt bypasses snap':'drag to adjust, Enter to apply');
   btn('finish').disabled=points.length<3||!!pending;btn('vertex').disabled=!points.length||!!pending;
  }
  function startDraw(i=-1){
@@ -451,12 +530,12 @@ function mount({host,data,t,adapter,onChange,onSave}){
  }
  function refresh(notify=false){
   if(notify)data.audit=null;
-  hits=derive(data,t);sync();adapter.plans(data);metrics();
+  hits=derive(data,t);sync();adapter.plans(data);adapter.highlight(data);metrics();
   btn('undo').disabled=!s.undo.length;btn('redo').disabled=!s.redo.length;
   btn('reset').disabled=!s.ops.length&&!s.tod;btn('last').disabled=!s.ops.length;
   for(const a of ['csv','geo'])btn(a).disabled=!data.plans.size;
   const list=$('.ds-ops'),expanded=list.querySelector('details')?.open;list.replaceChildren();
-  const group=new Map();for(const r of data.sites){
+  const group=new Map();for(const r of data.faces){
    const d=data.plans.get(r.id);
    if(!group.has(d))group.set(d,new Set());group.get(d).add(r.source);
   }
@@ -481,6 +560,8 @@ function mount({host,data,t,adapter,onChange,onSave}){
  function replace(i){act(s.ops.map((op,j)=>i!==j?op:{...op,zone:s.zone,overlay:s.overlay,method:op.kind==='polygon'||op.method?s.method:undefined}))}
  root.addEventListener('click',e=>{
   const a=e.target.closest('button[data-action]')?.dataset.action;if(!a)return;
+  if(a==='clear'){data.selected.clear();data.focus=null;selection();return}
+  if(['include','exclude','join','remove','dissolve'].includes(a)){modify(a);return}
   if(a==='select'){stop();setMode('select');return}
   if(a==='draw'){startDraw();return}
   if(a==='pan'){setMode('');return}
@@ -497,14 +578,44 @@ function mount({host,data,t,adapter,onChange,onSave}){
   if(a==='csv')studyDownload('csv',studyCSV(rec),'text/csv;charset=utf-8');
   if(a==='geo')studyDownload('geojson',JSON.stringify(fc(data.sites.map((r,i)=>t.feature(r.f.geometry,rec[i])))),'application/geo+json');
  });
+ function selection(){
+  adapter.highlight(data);
+  inspect(records(data));
+ }
+ function modify(action){
+  const ids=[...data.selected],has=id=>data.selected.has(id);
+  const report=text=>$('.ds-site-status').textContent=text;
+  if(!ids.length)return report('Select lots on the map first.');
+  let groups=s.groups,excluded=s.excluded,included=s.included;
+  if(action==='join'){
+   const members=data.sites.filter(r=>has(r.source));
+   if(ids.length<2||members.length!==ids.length||members.some(r=>r.split||data.membership.has(r.source))||
+    new Set(members.map(r=>[r.source.slice(0,6),data.plans.get(r.id),data.overlays.get(r.id)].join('/'))).size!==1)
+    return report('Select independent whole sites with matching zoning on one block.');
+   try{
+    const union=t.union(fc(members.map(r=>r.f)));
+    if(union.geometry.type!=='Polygon'||!t.booleanValid(union)||Math.abs(t.area(union)-members.reduce((a,r)=>a+r.whole,0))>.01)throw Error();
+   }catch{return report('Lots must share edges without overlapping.')}
+   groups=[...groups,ids];
+  }
+  if(action==='dissolve')groups=groups.filter(g=>!g.some(has));
+  if(action==='remove'||action==='exclude')groups=groups.map(g=>g.filter(id=>!has(id))).filter(g=>g.length>1);
+  if(action==='include'){excluded=excluded.filter(id=>!has(id));included=[...new Set([...included,...ids])]}
+  if(action==='exclude'){included=included.filter(id=>!has(id));excluded=[...new Set([...excluded,...ids])]}
+  change(data,s.ops);Object.assign(s,{groups,excluded,included,merge:false});refresh(true);
+ }
  function inspect(rows){
+  $('.ds-site-status').textContent=data.selected.size+' selected · '+data.excluded.size+' excluded · '+s.groups.length+' hypothetical groups';
+
   const box=$('.ds-inspect'),id=data.focus;
   box.hidden=!id;
   if(!id)return;
   const lot=data.index.get(id),p=lot.f.properties;
   const lines=[id+' · Mapped '+(p.ZoneDist1||'unknown')+' · '+fmt(p.UnitsRes)+' existing homes'];
   const pieces=rows.filter(v=>v.bbl===id);
-  if(!pieces.length)lines.push('No massing · no proposed district');
+  if(!pieces.length)lines.push(data.excluded.has(id)?'Excluded from projections · '+(data.faces.filter(r=>r.source===id).map(r=>data.plans.get(r.id)).join('/')||'mapped zoning'):'Outside projections · Include to use mapped zoning');
+  const group=s.groups[data.membership.get(id)];
+  if(group)lines.push('Hypothetical group '+group.join(', ')+(pieces.some(v=>v.assembly)?'':' · verify adjacency and uniform zoning before relying on fit'));
   for(const v of pieces){
    const a=data.audit?.get(v.piece),l=HYZoning.districtLimits(v.proposed_district,v.proposed_overlay,'no');
    lines.push([v.proposed_district,v.proposed_overlay,l?.eq&&l.eq!==v.proposed_district?'Equivalent '+l.eq:''].filter(Boolean).join(' · '),
@@ -517,12 +628,25 @@ function mount({host,data,t,adapter,onChange,onSave}){
   }
   box.textContent=lines.filter(Boolean).join('\n');
  }
- function click(coord,hit){
+ function click(coord,hit,event={}){
   if(mode==='select'||!mode){
    const id=hit||data.rows.find(r=>t.booleanPointInPolygon(coord,r.f))?.id;
-   data.focus=id;inspect(records(data));return true;
+   if(mode!=='select')data.selected.clear();
+   if(id&&data.index.has(id)){
+    if(data.selected.has(id))data.selected.delete(id);else data.selected.add(id);
+   }
+   data.focus=[...data.selected].at(-1);selection();return true;
   }
-  if(mode==='draw'&&!pending){if(points.length>=3&&t.distance(points[0],coord,{units:'feet'})<4){finish();return true}if(points.length<500&&!points.some(p=>p[0]===coord[0]&&p[1]===coord[1])){points.push(coord);draft()}return true}
+  if(mode==='draw'&&!pending){
+   const target=!event.altKey&&nearby(coord);
+   if(target&&event.shiftKey){
+    let [a,b]=target.segment;
+    if(points.length&&t.distance(points.at(-1),b)<t.distance(points.at(-1),a))[a,b]=[b,a];
+    for(const v of [a,b])if(points.length<500&&!points.some(p=>p[0]===v[0]&&p[1]===v[1]))points.push(v.slice(0,2));
+    draft();return true;
+   }
+   coord=target?.point||coord;
+   if(points.length>=3&&t.distance(points[0],coord,{units:'feet'})<4){finish();return true}if(points.length<500&&!points.some(p=>p[0]===coord[0]&&p[1]===coord[1])){points.push(coord);draft()}return true}
   return mode==='paint';
  }
  function resume(){if(paused){const next=paused;paused='';setMode(next)}}
@@ -545,6 +669,6 @@ function mount({host,data,t,adapter,onChange,onSave}){
  if(s.tod&&!s.stations.length)transit();
  return {refresh:()=>refresh(false),metrics,pause:()=>stop(),stash:()=>{data.draftStroke={points:copy(points),editing,mode};stop()},restore:()=>{if(data.draftStroke){({points,editing,mode}=data.draftStroke);delete data.draftStroke;setMode(mode);if(points.length)draft()}},destroy:()=>{active=false;lookup?.abort();events.abort();cancelAnimationFrame(frame);surface.removeEventListener('dragover',drag);surface.removeEventListener('drop',drop);stop();adapter.detach();root.remove()}};
 }
-return {starter,jobs,estimate,fitSite,fetchStops,districts,polygon,state,restore,snapshot,derive,records,change,history,mount};
+return {snap,guide,starter,jobs,estimate,fitSite,fetchStops,districts,polygon,state,restore,snapshot,derive,records,change,history,mount};
 })();
 if(typeof module!=='undefined')module.exports=HYDistrictStudio;

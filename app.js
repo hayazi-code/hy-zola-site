@@ -870,6 +870,7 @@ function setupStudyArea(){
  const launch=DOM('area3-launch');
  const bridge=window.areaWorkspace={
   current:null,
+  visible(){return ['lots','zoning'].flatMap(k=>layerGroups[k].getLayers().map(l=>[k==='lots'?'Lot':'Zoning',l.feature]).filter(v=>v[1]))},
   seed:{zone:'R7A',overlay:'',method:'snap'},
   get initial(){return mode==='draw'?points.map(p=>[p.lng,p.lat]):[]},
   get drawing(){return mode==='draw'},
@@ -939,7 +940,18 @@ function setupStudyArea(){
   });
   return library;
  }
+ const project=([x,y])=>map.latLngToContainerPoint([y,x]),guide=HYDistrictStudio.guide(root,project);
+ function initialSnap(p){
+  const [x,y]=[p.lng,p.lat];
+  return HYDistrictStudio.snap([x,y],project,bridge.visible().filter(([,f])=>{
+   const b=f.geometry;
+   const first=b.type==='Polygon'?b.coordinates[0][0]:b.coordinates[0][0][0];
+   return Math.abs(first[0]-x)<.003&&Math.abs(first[1]-y)<.003||f.properties.ZONEDIST;
+  }));
+ }
+ root.addEventListener('pointermove',e=>{if(mode==='draw'&&!pan)guide(e.altKey?null:initialSnap(map.mouseEventToLatLng(e)))});
  function controls(next){
+  guide(null);
   const drawing=next==='draw';
   if(drawing&&mode!=='draw'){resumeZoom=map.doubleClickZoom.enabled();map.doubleClickZoom.disable();map.closePopup()}
   if(!drawing&&mode==='draw'&&resumeZoom)map.doubleClickZoom.enable();
@@ -961,7 +973,7 @@ function setupStudyArea(){
   if(points.length>1)(points.length>2?L.polygon:L.polyline)(points,{...style,color:'#174c85',weight:3,fillOpacity:.08}).addTo(layer);
   points.forEach((p,i)=>{
    const m=L.marker(p,{draggable:true,title:'Corner '+(i+1),icon:L.divIcon({className:'area-handle',iconSize:[20,20]})}).addTo(layer);
-   if(i===0&&points.length>=3)m.on('click',()=>DOM('area-finish').click());m.on('dragend',()=>{history.push(points.slice());points[i]=m.getLatLng();draw()});
+   if(i===0&&points.length>=3)m.on('click',()=>DOM('area-finish').click());m.on('dragend',()=>{history.push(points.slice());const p=m.getLatLng(),hit=initialSnap(p);points[i]=hit?L.latLng(...hit.point.slice().reverse()):p;draw()});
   });
  }
  root.addEventListener('click',e=>{
@@ -970,7 +982,8 @@ function setupStudyArea(){
   const p=map.mouseEventToLatLng(e);
   if(points.length>=3&&map.latLngToContainerPoint(points[0]).distanceTo(map.latLngToContainerPoint(p))<9){DOM('area-finish').click();return}
   if(points.some(q=>map.latLngToContainerPoint(q).distanceTo(map.latLngToContainerPoint(p))<5))return;
-  history.push(points.slice());points.push(p);draw();
+  const hit=!e.altKey&&initialSnap(p);
+  history.push(points.slice());points.push(hit?L.latLng(hit.point[1],hit.point[0]):p);draw();
  },true);
  function hide(){
   studio?.pause();
@@ -1073,11 +1086,11 @@ function setupStudyArea(){
   
   const host=document.createElement('div'),list=document.createElement('details');
   list.className='plan-lots';results.append(host,list);
-  const sketch=L.layerGroup().addTo(layer),committed=L.layerGroup().addTo(layer);
+  const highlights=L.layerGroup().addTo(layer),sketch=L.layerGroup().addTo(layer),committed=L.layerGroup().addTo(layer);
   let activeMode='',onClick,zoomWas,lastRows;
   function handle(e){
    if(panel.hidden||e.target.closest('.leaflet-control,.leaflet-marker-icon,.leaflet-popup'))return;
-   const q=map.mouseEventToLatLng(e);e.stopImmediatePropagation();e.preventDefault();onClick?.([q.lng,q.lat]);
+   const q=map.mouseEventToLatLng(e);e.stopImmediatePropagation();e.preventDefault();onClick?.([q.lng,q.lat],null,e);
   }
   function inventory(){
    if(lastRows===data.rows)return;lastRows=data.rows;
@@ -1091,7 +1104,7 @@ function setupStudyArea(){
     b.onclick=()=>{hide();cancelParcelLookup();cancelSuggestions();inspect(r.f);focusFeatures([r.f])};list.append(b)
    }
   }
-  const adapter={surface:root,coord(e){const p=map.mouseEventToLatLng(e);return [p.lng,p.lat]},attach(fn){onClick=fn;root.addEventListener('click',handle,true)},
+  const adapter={project,guide,surface:root,coord(e){const p=map.mouseEventToLatLng(e);return [p.lng,p.lat]},attach(fn){onClick=fn;root.addEventListener('click',handle,true)},
    detach(){root.removeEventListener('click',handle,true);sketch.clearLayers();committed.clearLayers()},
    mode(next){
     if(!activeMode&&next){zoomWas=map.doubleClickZoom.enabled();map.doubleClickZoom.disable();map.closePopup()}
@@ -1104,6 +1117,13 @@ function setupStudyArea(){
     if(ll.length>1)(ll.length>2?L.polygon:L.polyline)(ll,{...style,color:'#143e7c',weight:3,dashArray:'5 4',fillOpacity:.10}).addTo(sketch);
     ll.forEach((p,i)=>{const m=L.marker(p,{draggable:true,icon:L.divIcon({className:'ds-corner',iconSize:[14,14]})}).addTo(sketch);m.on('dragend',()=>{const q=m.getLatLng();move(i,[q.lng,q.lat])})});
    },
+   highlight(data){
+    highlights.clearLayers();
+    for(const id of new Set([...data.selected,...data.excluded,...data.studio.included])){
+     const selected=data.selected.has(id);
+     L.geoJSON(data.index.get(id).f,{style:{interactive:false,weight:selected?4:2,color:selected?'#00bcea':data.excluded.has(id)?'#a82c31':'#167754',dashArray:selected?null:'4 3',fillOpacity:.12}}).addTo(highlights);
+    }
+   },
    plans(data){
     inventory();committed.clearLayers();
     for(const f of data.rings)if(f.geometry.type==='Point'){const [x,y]=f.geometry.coordinates;L.circleMarker([y,x],{...style,radius:7,fillOpacity:1,fillColor:'#123f90',color:'white'}).addTo(committed)}
@@ -1111,7 +1131,8 @@ function setupStudyArea(){
     const add=(f,paint)=>L.geoJSON(f,{...style,style:{...style,...paint}}).addTo(committed);
     add(data.poly,{weight:2,color:'#193e58',dashArray:'6 5',fill:false});
     for(const r of data.rows)if(!data.assigned.has(r.id))add(r.f,{color:'#305269',weight:1,fillOpacity:.04});
-    for(const r of data.sites){
+    for(const op of data.studio.ops)if(op.points)add(t.polygon([[...op.points,op.points[0]]]),{color:data.colors.get(op.zone)||'#52697e',weight:2,dashArray:'3 4',fill:false});
+    for(const r of data.faces){
      const d=data.plans.get(r.id),ink=data.colors.get(d),o=data.overlays.has(r.id);
      add(r.f,{weight:o?2.4:1.6,color:o?'#d81462':ink,fillColor:ink,fillOpacity:flags.landuse?.33:.56});
     }
