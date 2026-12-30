@@ -345,6 +345,38 @@ function distanceBandLimits(d,overlay,fraction,options={}){
   bonus:far.bonus&&near.bonus?[Math.min(far.bonus[0],near.bonus[0]),Math.max(far.bonus[1],near.bonus[1])]:far.bonus,
   minBase:Math.max(far.minBase||0,near.minBase||0),fraction:f,farBand:far,nearBand:near};
 }
+// Conceptual floor-plate minimums, in feet and square feet.
+const minPlateWidth=12,minPlateArea=300,sfPerSquareMeter=1/.09290304;
+function usablePlate(t,shape,support=null){
+ if(!shape)return null;
+ const parts=[];
+ const valid=f=>t.booleanValid(f)&&!t.kinks(f).features.length;
+ try{
+  for(const part of t.flatten(shape).features){
+   try{
+    const clean=t.cleanCoords(t.truncate(part,{precision:9}));
+    if(t.area(clean)*sfPerSquareMeter<minPlateArea||!valid(clean))continue;
+    const footprint=support?t.intersect(t.featureCollection([clean,support])):clean;
+    if(!footprint)continue;
+    // Erode and restore to strip narrow fingers and bridges, then clip
+    // back to the footprint so cleanup cannot add area outside the limits.
+    const units={units:'feet',steps:4},radius=minPlateWidth/2;
+    const core=t.buffer(footprint,-radius,units);
+    if(!core)continue;
+    const restored=t.buffer(core,radius,units);
+    const clipped=restored&&t.intersect(t.featureCollection([footprint,restored]));
+    if(!clipped)continue;
+    for(const piece of t.flatten(clipped).features){
+     const plate=t.cleanCoords(piece);
+     if(t.area(plate)*sfPerSquareMeter>=minPlateArea&&valid(plate)&&t.buffer(plate,-radius,units))parts.push(plate);
+    }
+   }catch{/* Skip an invalid component. */}
+  }
+  if(parts.length<2)return parts[0]||null;
+  const plate=t.multiPolygon(parts.map(f=>f.geometry.coordinates));
+  return valid(plate)?plate:null;
+ }catch{return null}
+}
 function geometry(turf){
 const fc=features=>({type:'FeatureCollection',features});
 // Real city polygons often contain nearly coincident vertices. Retry a
@@ -544,9 +576,11 @@ function model(lot,edge,{max,base,step,yard,high=yard,coverage=1,far,floor,stori
   return Math.min(x,towerCuts.get(band));
  }
  for(let i=1;i<levels.length;i++){
-  box(envelope,buildPlate(levels[i],depthAt(levels[i],back)),levels[i-1],levels[i]);
+  const plate=usablePlate(turf,buildPlate(levels[i],depthAt(levels[i],back)),envelope.at(-1));
+  if(!plate)break;
+  box(envelope,plate,levels[i-1],levels[i]);
  }
- function stack(x){
+ function stack(x,clean=false){
   const cache=new Map(),list=[];
   let total=0;
   for(let i=1;i<=floors;i++){
@@ -555,10 +589,11 @@ function model(lot,edge,{max,base,step,yard,high=yard,coverage=1,far,floor,stori
     const start=streetOffset+step;
     const upper=start+Math.max(0,x-start)*.70;
     const shape=buildPlate(z,depthAt(z,podium&&z>base?Math.min(x,upper):x));
-    cache.set(key,{plate:shape,sf:area(shape)});
+    const plate=clean?usablePlate(turf,shape,list.at(-1)):shape;
+    cache.set(key,{plate,sf:area(plate)});
    }
    const {plate,sf}=cache.get(key);
-   if(!plate||wholeFloors&&total+sf>budget)break;
+   if(!plate||clean&&total+sf>budget)break;
    total+=sf;
    list.push(plate);
   }
@@ -575,7 +610,7 @@ function model(lot,edge,{max,base,step,yard,high=yard,coverage=1,far,floor,stori
    sum(list.slice(c,c+f))<=mixedFacilityLimit(useCaps,total/size)*size &&
    sum(list.slice(c+f))<=residential*size;
  }
- const {list,total}=stack(wholeFloors?back:fit(back,fits));
+ const {list,total}=stack(wholeFloors?back:fit(back,fits),true);
  list.forEach((plate,i)=>box(mass,plate,level(i),level(i+1)-.12));
  const height=level(mass.length);
  return {mass,envelope,height,podium:podium&&height>base&&area(mass.at(-1))<area(mass[0])*.90,mixedSchedule:!!useCaps,wall:Math.min(wall,height),aligned,below,above,split,used:total,budget,count:mass.length,floor,rounded};
@@ -692,7 +727,12 @@ function architecturalMassing(lot,edge,args,size,{orientation='auto',preference=
   }else shape=rules.plate(z,rules.end);
   bands.push({z,low:cuts[i-1],shape:restrictDistance(shape,z,args.distanceBand)});
  }
- const envelope=bands.filter(b=>b.shape).map(b=>turf.feature(b.shape.geometry,{low:b.low*.3048,high:b.z*.3048}));
+ const envelope=[];
+ for(const band of bands){
+  const plate=usablePlate(turf,band.shape,envelope.at(-1));
+  if(!plate)break;
+  envelope.push(turf.feature(plate.geometry,{low:band.low*.3048,high:band.z*.3048}));
+ }
  const ground=bands[0]?.shape;
  if(!ground)return null;
  const byName=new Map(unique.map(f=>[f.name,streets.filter(s=>s.name===f.name)]));
@@ -752,6 +792,21 @@ function architecturalMassing(lot,edge,args,size,{orientation='auto',preference=
    return {name:p.name,width:p.width,share:sf/Math.max(1,area(plate))};
   });
  }
+ function cleanStack(raw){
+  const list=[];
+  let previous,shape,total=0,comm=0,facility=0;
+  for(const floor of raw.list){
+   if(floor.shape!==previous){
+    previous=floor.shape;
+    shape=usablePlate(turf,floor.shape,list.at(-1)?.shape);
+   }
+   if(!shape)break;
+   const sf=area(shape),i=list.length;
+   list.push({...floor,shape,sf});total+=sf;
+   if(i<c)comm+=sf;else if(i<c+f)facility+=sf;
+  }
+  return {list,total,comm,facility};
+ }
  for(const form of chosenForms){
   const fs=form.keys.flatMap(k=>byName.get(k)||[]);
   const maxDepth=Math.max(...fs.map(s=>s.clip.depth));
@@ -788,8 +843,12 @@ function architecturalMassing(lot,edge,args,size,{orientation='auto',preference=
     for(let i=0;i<17;i++){const mid=(lo+hi)/2,s=stack(mid,n);if(fits(s))lo=mid;else hi=mid}
     best=stack(lo,n);
    }else lo=hi;
-   if(best.list.length<minN||best.list.length!==n||best.total<1||!fits(best))continue;
-   const {elevations,wall,...alignment}=schedules.get(n),top=elevations[n];
+   if(!fits(best))continue;
+   best=cleanStack(best);
+   const count=best.list.length,top=best.list.at(-1)?.high;
+   const {elevations,wall:scheduledWall,...alignment}=schedules.get(n),wall=Math.min(scheduledWall,top);
+   if(count<minN||wall<Math.min(top,minBase)-1e-8||!fits(best)||
+    preference==='manual'&&count!==n||form.upperKey&&top<=args.base)continue;
    const mass=best.list.map(g=>turf.feature(g.shape.geometry,{low:g.low*.3048,high:(g.high-.12)*.3048}));
    if(form.upperKey&&best.list.at(-1).sf>=best.list[0].sf*.90)continue;
    const utilization=budget>0?best.total/budget:0;
@@ -807,7 +866,7 @@ function architecturalMassing(lot,edge,args,size,{orientation='auto',preference=
     preference==='coverage'?utilization*10+best.list[0].sf/Math.max(1,size)*2:
     preference==='context'?utilization*4+continuity*1.5+streetScore*.8+avenue*.4+depthScore*.5+(1-top/args.max)*.6:
     utilization*6+continuity+streetScore*.6+avenue*.45+depthScore*.5+(1-top/args.max)*.15;
-   candidates.push({mass,envelope,wall,used:best.total,budget,count:n,floor:top/n,height:top,rounded:false,mixedSchedule:mixed,...alignment,
+   candidates.push({mass,envelope,wall,used:best.total,budget,count,floor:top/count,height:top,rounded:false,mixedSchedule:mixed,...alignment,
     continuity,podium:!!form.upperKey,form:form.type,orientation:form.name,depth:lo,score,upperProfile,utilization,commercial:best.comm,facility:best.facility,groundArea:best.list[0].sf});
    }catch(error){failedCandidates++;}
   }
@@ -821,10 +880,11 @@ function architecturalMassing(lot,edge,args,size,{orientation='auto',preference=
     const build=depth=>{
      const {elevations}=schedules.get(n);
      const mask=primary.clip.cut(primary.offset,Math.min(primary.clip.depth,primary.offset+depth));
-     let total=0,comm=0,facility=0;const list=[];
+     let total=0,comm=0,facility=0;const list=[],cache=new Map();
      for(let i=0;i<n;i++){
       const z=elevations[i+1],band=bands.find(b=>z<=b.z+1e-8);
-      const shape=intersect(band?.shape,mask),sf=area(shape);
+      if(!cache.has(band?.z))cache.set(band?.z,intersect(band?.shape,mask));
+      const shape=cache.get(band?.z),sf=area(shape);
       if(!shape||sf<1)break;
       list.push({shape,sf,low:elevations[i],high:z});total+=sf;if(i<c)comm+=sf;else if(i<c+f)facility+=sf;
      }
@@ -834,9 +894,10 @@ function architecturalMassing(lot,edge,args,size,{orientation='auto',preference=
     let lo=0,hi=primary.clip.depth;
     if(fits(build(hi)))lo=hi;
     else for(let i=0;i<20;i++){const mid=(lo+hi)/2;if(fits(build(mid)))lo=mid;else hi=mid}
-    const b=build(lo);if(b.list.length!==n||b.total<1||!fits(b))continue;
-    const {elevations,wall,...alignment}=schedules.get(n),top=elevations[n];
-    candidates.push({mass:b.list.map(g=>turf.feature(g.shape.geometry,{low:g.low*.3048,high:(g.high-.12)*.3048})),envelope,wall,used:b.total,budget,count:n,floor:top/n,height:top,rounded:false,mixedSchedule:mixed,...alignment,form:'Simplified street bar',orientation:primary.name,depth:lo,score:b.total/Math.max(1,budget),utilization:b.total/Math.max(1,budget),commercial:b.comm,facility:b.facility,groundArea:b.list[0].sf,fallback:true});
+    const b=cleanStack(build(lo)),count=b.list.length,top=b.list.at(-1)?.high;
+    const {elevations,wall:scheduledWall,...alignment}=schedules.get(n),wall=Math.min(scheduledWall,top);
+    if(count<minN||wall<Math.min(top,minBase)-1e-8||!fits(b)||preference==='manual'&&count!==n)continue;
+    candidates.push({mass:b.list.map(g=>turf.feature(g.shape.geometry,{low:g.low*.3048,high:(g.high-.12)*.3048})),envelope,wall,used:b.total,budget,count,floor:top/count,height:top,rounded:false,mixedSchedule:mixed,...alignment,form:'Simplified street bar',orientation:primary.name,depth:lo,score:b.total/Math.max(1,budget),utilization:b.total/Math.max(1,budget),commercial:b.comm,facility:b.facility,groundArea:b.list[0].sf,fallback:true});
    }catch{failedCandidates++}
   }
  }
@@ -1186,16 +1247,21 @@ function screenHousing(rows,capacity,{minArea,maxBuilt,maxUnits,sfPerHome,share}
 // inferring which boundary is the street. Count only complete floor plates.
 function sketchSite(t,f,limits,budget){
  const [base,max]=limits?.standard||[];
- if(!(base>0&&max>=base&&budget>0&&Number.isFinite(budget)))return [];
+ if(!(base>=0&&max>=10&&max>=base&&budget>0&&Number.isFinite(budget)))return [];
+ try{
+  f=t.cleanCoords(f);
+  if(!t.booleanValid(f)||t.kinks(f).features.length)return [];
+ }catch{return []}
  const layers=[];
  let feet=0,remaining=budget;
- const inset=Math.sqrt(t.area(f)*10.76391)*.08;
+ const inset=Math.sqrt(t.area(f)*sfPerSquareMeter)*.08;
  for(const [top,offset] of [[base,inset],[max,inset+6]]){
   if(top-feet<10)continue;
-  const plate=t.buffer(f,-offset,{units:'feet',steps:4});
+  let insetShape;
+  try{insetShape=t.buffer(f,-offset,{units:'feet',steps:4})}catch{break}
+  const plate=usablePlate(t,insetShape,layers.at(-1));
   if(!plate)break;
-  const area=t.area(plate)*10.76391;
-  if(!(area>0))break;
+  const area=t.area(plate)*sfPerSquareMeter;
   const floors=Math.min(Math.floor((top-feet)/10),Math.floor(remaining/area));
   if(!floors)break;
   const sf=floors*area;
@@ -1208,7 +1274,9 @@ function sketchSite(t,f,limits,budget){
 // constraints do not fit a floor and must never trigger a looser sketch.
 function frontageSite(t,f,limits,size,streets,form='standard'){
  if(!streets.length||limits.low||f.geometry.type!=='Polygon')return null;
- const ring=t.cleanCoords(f).geometry.coordinates[0];
+ const clean=t.cleanCoords(f);
+ if(!t.booleanValid(clean)||t.kinks(clean).features.length)throw Error('Invalid site polygon');
+ const ring=clean.geometry.coordinates[0];
  const edges=ring.slice(1).map((b,i)=>[ring[i],b]).filter(e=>t.distance(...e,{units:'feet'})>=5);
  const [w,s,e,n]=t.bbox(f);
  const nearby=streets.filter(({box:[a,b,c,d]})=>a<=e+.0025&&c>=w-.0025&&b<=n+.0025&&d>=s-.0025).map(x=>x.line);

@@ -149,7 +149,7 @@ const forms={standard:'Full footprint',slim:'Slender',podium:'Stepped',low:'Lowe
 const targets=['R6A','R7A','R7X','R8A','R9A','R10'];
 const supports=d=>Object.hasOwn(HYZoning.standardFAR,d)||Object.hasOwn(lowFAR,d);
 const overlayOK=(d,o)=>!o||supports(d)&&/^C[12]-[1-5]$/.test(o);
-function defaults(){return {method:'snap',merge:false,unit:1000,concept:false,form:'standard',overlay:'',strict:true,tod:false,radius:.25,target:'R8A',stations:[]}}
+function defaults(){return {method:'snap',merge:false,unit:1000,concept:true,form:'standard',overlay:'',strict:true,tod:false,radius:.25,target:'R8A',stations:[]}}
 function settings(raw){
  const a={...defaults(),...raw};
  if(!['snap','exact','inside'].includes(a.method)||typeof a.merge!=='boolean'||typeof a.concept!=='boolean'||!Number.isFinite(a.unit)||a.unit<200||a.unit>5000||!Object.hasOwn(forms,a.form)||typeof a.strict!=='boolean'||typeof a.tod!=='boolean'||![.25,.5,.75].includes(a.radius)||!targets.includes(a.target)||!overlayOK(a.zone,a.overlay)||!Array.isArray(a.stations)||a.stations.length>600)throw Error('Invalid settings');
@@ -222,23 +222,25 @@ function records(data){
   const eligible=!r.split&&r.regulatory&&!r.regulatory.reason&&res>0&&p.LotArea>0&&Number.isFinite(vUnits)&&vUnits>=0&&Number.isFinite(p.BldgArea)&&p.BldgArea>=0&&/^(0[1-6]|10|11)$/.test(String(p.LandUse).padStart(2,'0'))&&!p.ZoneDist2&&p.SplitZone!=='Y'&&!p.SPDist1&&p.LotArea>=Number(screen.minArea??5000)&&vUnits<=Number(screen.maxUnits??5)&&p.BldgArea*100<=size*res*Number(screen.maxBuilt??50)&&Math.floor(size*res/s.unit)>vUnits;
   const flags=[r.split?'Exact portion only. Verify split-lot rules':'',audit?.site?'Hypothetical assemblage. Gross sf prorated by area':'',data.partial||data.skipped?'Incomplete inventory':'',!r.regulatory?'Geography unchecked':r.regulatory.reason,low?'Standard FAR only':!l?'Map only':baseLow!=null?'Low-density baseline FAR only':v?.reason,conditional?'MIH mapping required':'',o?'Full-lot overlay assumed. Check use and depth':'',!(p.LotArea>0)?'Measured area':'',meta?.boost?'Hypothetical TOD':''].filter(Boolean);
   const sf=n=>n==null?null:n*size;
-  out.push({bbl:String(r.source),piece:r.id,screen_candidate:!!eligible,screen_net_units:eligible?(Math.floor(size*res/s.unit)-vUnits)*rate/100:0,lot_fraction:r.frac,assumed_sf_per_unit:s.unit,capacity_unit_equivalents:res==null?null:sf(res)/s.unit,modeled_unit_equivalents:audit?.sf==null||audit.sketch?null:audit.sf/s.unit,assembly:audit?.site||'',mapped_district:p.ZoneDist1||'',mapped_overlay:HYZoning.overlayCodes(p).join('/'),proposed_district:d,proposed_overlay:o,lot_sf:size,standard_residential_far:res,standard_commercial_far:com,industrial_far:l?.industrial??null,community_facility_far:cf,residential_zfa_sf:sf(res),commercial_zfa_sf:sf(com),industrial_zfa_sf:sf(l?l.industrial??0:null),facility_zfa_sf:sf(cf),mapped_residential_zfa_sf:sf(base),delta_residential_zfa_sf:base!=null&&res!=null?sf(res-base):null,existing_building_sf:r.split?null:p.BldgArea??null,existing_units:r.split?null:p.UnitsRes??null,review:[...new Set(flags)].join(' | '),tod:!!meta?.boost,prior_zone:meta?.prior||'',station:meta?.name||'',distance_miles:meta?.distance??null,radius_miles:s.tod?s.radius:null,form:forms[s.form],fit:audit?.status||'Not evaluated',gross_sf:audit?.sf??null,roof_ft:audit?.roof??null,wall_ft:audit?.wall??null,street_ft:audit?.width??null,setback_ft:audit?.step??null,base_max_ft:l?.residential&&!l.low?l.standard[0]:null,roof_max_ft:l?.residential&&!l.low?l.standard[1]:null});
+  out.push({bbl:String(r.source),piece:r.id,screen_candidate:!!eligible,screen_net_units:eligible?(Math.floor(size*res/s.unit)-vUnits)*rate/100:0,lot_fraction:r.frac,assumed_sf_per_unit:s.unit,capacity_unit_equivalents:res==null?null:sf(res)/s.unit,modeled_unit_equivalents:audit?.sf==null||audit.sketch?null:audit.sf/s.unit,assembly:audit?.site||'',mapped_district:p.ZoneDist1||'',mapped_overlay:HYZoning.overlayCodes(p).join('/'),proposed_district:d,proposed_overlay:o,lot_sf:size,standard_residential_far:res,standard_commercial_far:com,industrial_far:l?.industrial??null,community_facility_far:cf,residential_zfa_sf:sf(res),commercial_zfa_sf:sf(com),industrial_zfa_sf:sf(l?l.industrial??0:null),facility_zfa_sf:sf(cf),mapped_residential_zfa_sf:sf(base),delta_residential_zfa_sf:base!=null&&res!=null?sf(res-base):null,existing_building_sf:r.split?null:p.BldgArea??null,existing_units:r.split?null:p.UnitsRes??null,review:[...new Set(flags)].join(' | '),tod:!!meta?.boost,prior_zone:meta?.prior||'',station:meta?.name||'',distance_miles:meta?.distance??null,radius_miles:s.tod?s.radius:null,form:forms[s.form],unrealized_residential_far:audit?.unrealized==null?null:audit.unrealized/size,unrealized_residential_sf:audit?.unrealized??null,amber_envelope_sf:audit?.envelopeSF??null,fit:audit?.status||'Not evaluated',gross_sf:audit?.sf??null,roof_ft:audit?.roof??null,wall_ft:audit?.wall??null,street_ft:audit?.width??null,setback_ft:audit?.step??null,base_max_ft:l?.residential&&!l.low?l.standard[0]:null,roof_max_ft:l?.residential&&!l.low?l.standard[1]:null});
  }
  return out;
 }
 function fitSite(t,r,d,o,s,streets){
  const l=HYZoning.districtLimits(d,o,'no'),p=r.f.properties;
- const fail=status=>({status,mass:[]});
+ const size=p.LotArea>0?p.LotArea:r.whole*10.763910417;
+ const budget=l?.residential&&!l.mihMappingRequired&&size>0?size*l.residential:null;
+ const fail=status=>({status,mass:[],budget,unrealized:budget});
  if(!l||l.low||!l.residential||l.mihMappingRequired)return fail('Residential bulk unsupported or conditional');
  if(r.split)return fail('Exact lot portion · check split regulations');
  if(s.strict&&(!r.regulatory||r.regulatory.reason||p.SPDist1||p.SPDist2||p.ZoneDist2||p.SplitZone==='Y'||!(p.LotArea>0)))return fail(r.regulatory?.reason||'Verify mapped conditions or lot area');
- const size=p.LotArea>0?p.LotArea:r.whole*10.763910417;
- const mass=HYZoning.frontageSite(t,r.f,l,size,streets,s.form);
- if(!mass?.length)return fail(mass?'No floor fits':'Frontage unresolved');
+ let mass;
+ try{mass=HYZoning.frontageSite(t,r.f,l,size,streets,s.form)}catch{return fail('Invalid site geometry')}
+ if(!mass?.length)return fail(mass?'No usable floor plate fits':'Frontage unresolved');
  const a=mass[0].properties,sf=mass.reduce((n,f)=>n+f.properties.sf,0);
  if(!(sf>0&&sf<=size*l.residential+.01&&a.roof<=l.standard[1]&&a.wall<=l.standard[0]&&a.step>=(a.width>=75?10:15)))return fail('Bulk check failed');
  if(a.wall<l.minBase)return fail('Below minimum base height');
- return {status:'Conceptual residential fit',mass,sf,roof:a.roof,wall:a.wall,width:a.width,step:a.step};
+ return {status:'Conceptual residential fit',mass,sf,budget,unrealized:Math.max(0,budget-sf),roof:a.roof,wall:a.wall,width:a.width,step:a.step};
 }
 function toolOptions(box,seed){
  const zone=box.querySelector('.ds-zone'),overlay=box.querySelector('.ds-overlay');
@@ -283,14 +285,14 @@ function mount({host,data,t,adapter,onChange,onSave}){
  <div class="ds-pair"><label>Massing<select class="ds-form"></select></label><label>Build as<select class="ds-merge"><option value="no">Individual lots</option><option value="yes">Assemblage</option></select></label></div>
  <label class="ds-check"><input type="checkbox" class="ds-tod"> TOD · test subway density</label>
  <div class="ds-transit" hidden><div class="ds-pair"><label>Station radius<select class="ds-radius"><option value="0.25">¼ mile</option><option value="0.5">½ mile</option><option value="0.75">¾ mile</option></select></label><label>Raise to<select class="ds-target"></select></label></div><small class="ds-todstatus"></small></div>
- <label class="ds-check"><input type="checkbox" class="ds-concept"> Show unverified sketches in amber</label>
+ <label class="ds-check"><input type="checkbox" class="ds-concept"> Show unverified envelopes in amber</label>
  <div class="ds-summary"></div>
  <div class="ds-row ds-exports"><button data-action="save">Save study</button><button data-action="csv">CSV</button><button data-action="geo">GeoJSON</button></div>
  <details class="ds-screen"><summary>Soft-site estimate</summary><div class="ds-pair"><label>Min lot sf<input type="number" data-filter="minArea" min="0" max="1000000000"></label><label>Max built % of proposed<input type="number" data-filter="maxBuilt" min="0" max="100"></label><label>Max existing units<input type="number" data-filter="maxUnits" min="0" max="1000000000"></label><label>Redevelopment %<input type="number" data-filter="share" min="0" max="100"></label></div><div class="ds-yield"></div><small>Separate whole-lot screen. Excludes unknown or conflicting data, transport, institutions, open space and sites without a unit gain. Assumed redevelopment share is applied to net gains.</small></details>
  <details class="ds-method"><summary>Assumptions &amp; zoning sources</summary>
  <p>Potential homes divide known standard residential floor area by the selected sf/unit. Net subtracts reported existing homes on those lots, where comparable. The 3D estimate divides fitted gross residential plates by the same assumption. Rounded down across the study. Full redevelopment, no retail deduction, no affordability bonus, no wide-street increase. These are scenarios, not forecasts or legal dwelling-unit limits.</p>
  <p>Snap takes any intersected lot over 0.01 m². Exact counts only drawn portions, weighted by reported lot area. Overlaps go to the last action. Unassigned remainders are excluded. Verify §§77-11 and 77-22 and zoning-lot boundaries. Brush and drop always assign full lots in the study. Assemblage groups contiguous full lots on a block sharing district and overlay. No ownership or merger rights assumed.</p>
- <p>10 ft floors. Street matching estimates frontage, yard and setback. Amber sketches use approximate inset plates without validating street walls, yards or frontage. C1/C2 commercial capacity is separate. TOD is hypothetical and uses straight-line distance from subway points to representative lot points. Known split lots, transport, public institutions and open space are excluded from TOD.</p>
+ <p>10 ft floors. Street matching estimates frontage, yard and setback. Amber envelopes use approximate inset plates. Street walls, yards and frontage require review. C1/C2 commercial capacity is separate. TOD is hypothetical and uses straight-line distance from subway points to representative lot points. Known split lots, transport, public institutions and open space are excluded from TOD.</p>
  <a href="https://zr.planning.nyc.gov/article-ii/chapter-3/23-22" target="_blank" rel="noopener">FAR §23-22</a> · <a href="https://zr.planning.nyc.gov/article-ii/chapter-3/23-432" target="_blank" rel="noopener">Height §23-432</a> · <a href="https://zr.planning.nyc.gov/article-iii/chapter-3/33-121" target="_blank" rel="noopener">Overlays §33-121</a> · <a href="https://zr.planning.nyc.gov/article-vii/chapter-7/77-22" target="_blank" rel="noopener">Split lots §77-22</a></details>`;
  host.append(root);
  const $=sel=>root.querySelector(sel),btn=a=>$('[data-action="'+a+'"]'),zone=$('.ds-zone');
@@ -442,7 +444,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
   k[2].textContent=modeled?.length?fmt(Math.floor(modeled.reduce((a,v)=>a+v.sf,0)/s.unit)):'—';
   $('.ds-count').textContent=data.assigned.size+' of '+data.rows.length+' lots assigned';
   const total=key=>rows.reduce((a,r)=>a+(r[key]??0),0);
-  $('.ds-summary').textContent=!rows.length?'Draw a shape or fill the study to start.':(unknown===rows.length?'No residential model':fmt(sf)+' sf residential ZFA')+' · '+fmt(total('commercial_zfa_sf'))+' sf commercial (separate)'+(unknown?' · * '+unknown+' unknown':'')+(data.sites.some(r=>r.split)?' · Split portions only':'')+' · Full redevelopment. 3D excludes amber sketches.';
+  $('.ds-summary').textContent=!rows.length?'Draw a shape or fill the study to start.':(unknown===rows.length?'No residential model':fmt(sf)+' sf residential ZFA')+' · '+fmt(total('commercial_zfa_sf'))+' sf commercial (separate)'+(unknown?' · * '+unknown+' unknown':'')+(data.sites.some(r=>r.split)?' · Split portions only':'')+' · Full redevelopment. Modeled housing excludes amber envelopes.';
   if(data.errors||data.partial||data.skipped)$('.ds-summary').textContent+=' Incomplete geometry or inventory.';
  }
  function refresh(notify=false){
