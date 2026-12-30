@@ -962,6 +962,7 @@ function setupStudyArea(){
   button.textContent=panel.hidden&&points.length?'Resume studio':panel.hidden?'District studio':'Hide studio';
   DOM('area-undo').hidden=DOM('area-finish').hidden=!drawing;
   DOM('area-edit').hidden=true;
+  DOM('area-finish').textContent='Find lots';
   DOM('area-finish').disabled=points.length<3;
   DOM('area-undo').disabled=!history.length;
   DOM('area-clear').disabled=!points.length;
@@ -995,7 +996,8 @@ function setupStudyArea(){
  DOM('area-close').onclick=hide;
  DOM('area-undo').onclick=()=>{if(history.length){points=history.pop();draw()}};
  DOM('area-edit').onclick=()=>{if(bridge.current)retainedScenario={...HYDistrictStudio.snapshot(bridge.current),stations:[]};draw()};
- DOM('area-clear').onclick=()=>{retainedScenario=null;draft={};points=[];history=[];first.sync();draw()};
+ DOM('area-clear').textContent='New study';
+ DOM('area-clear').onclick=()=>{if(points.length&&!confirm('Begin a new study and discard the current boundary and plan?'))return;retainedScenario=null;draft={};points=[];history=[];first.sync();draw()};
  document.addEventListener('keydown',e=>{if(panel.hidden||document.querySelector('dialog[open]')||e.target.closest('input,select,textarea'))return;if(mode==='draw'&&['h','d'].includes(e.key.toLowerCase()))first.setPan(e.key.toLowerCase()==='h');if(e.key==='Escape')hide();if(mode==='draw'&&e.key==='Enter'&&points.length>=3){e.preventDefault();DOM('area-finish').click()}});
  DOM('area-finish').onclick=async()=>{
   if(points.length<3||mode!=='draw')return;
@@ -1081,7 +1083,8 @@ function setupStudyArea(){
   controls('done');bridge.current=data;launch.hidden=false;panel.scrollTop=0;
   if(!data.studio){
    const s=HYDistrictStudio.state(data);Object.assign(s,seed);
-   HYDistrictStudio.change(data,[{...seed,kind:'polygon',points:points.map(p=>[p.lng,p.lat])}]);
+   if(seed.work==='study')s.included=rows.filter(r=>!r.part).map(r=>r.id);
+   else HYDistrictStudio.change(data,[{...seed,kind:'polygon',points:points.map(p=>[p.lng,p.lat])}]);
   }
   
   const host=document.createElement('div'),list=document.createElement('details');

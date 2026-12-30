@@ -1139,3 +1139,15 @@
 .ds-inspect{white-space:pre-line;overflow-wrap:anywhere;max-height:195px;overflow:auto;border-color:#007f82}
 .ds-snap{position:absolute;pointer-events:none;z-index:995;transform:translate(-6px,-50%);font:600 12px system-ui;background:#133858;color:white;border-radius:8px;padding:3px 7px 3px 0}
 .ds-snap:before{content:"";display:inline-block;width:10px;height:10px;border:2px solid white;border-radius:50%;background:#00bcea;margin-right:5px}
+.ds-studio[data-work=study] .ds-amend,.ds-start[data-work=study] :is(.ds-pair,.ds-methodSel),.ds-studio[data-work=map] .ds-sites{display:none}
+.ds-work button{font-size:12px!important;line-height:1.25!important;white-space:normal!important;padding:7px 4px!important}
+.ds-work{margin:0 0 8px}
+.ds-sites{padding:2px 6px 6px;background:#eef5f7;border-radius:6px;margin:6px 0}
+.ds-sites button,.ds-tools button,.ds-history button{font-size:11.5px!important;white-space:normal!important;padding:4px!important}
+.ds-sites small{display:block;padding:6px 2px 0}
+.az-alpha{display:flex;gap:12px;font:600 11px system-ui;color:#274662;margin:8px 0}
+.az-alpha label{flex:1;min-width:0}
+.az-alpha input{display:block;width:100%!important;margin:3px 0;accent-color:#14667b}
+#study .ds-key:before{content:"Blue-gray existing (or land use) · "}
+#study .az-panel.presenting .az-alpha{display:none}
+.ds-studio .ds-op{flex-wrap:wrap}

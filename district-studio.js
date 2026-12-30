@@ -183,7 +183,7 @@ function settings(raw){
   return v.slice()
  });
  if(!Array.isArray(a.groups)||a.groups.length>2500)throw Error('Invalid assemblages');
- return {excluded:a.excluded,included:a.included,groups:a.groups,method:a.method,merge:a.merge,unit:a.unit,concept:a.concept,form:a.form,overlay:a.overlay,strict:true,tod:a.tod,radius:a.radius,target:a.target,stations};
+ return {work:a.work==="study"?"study":"map",excluded:a.excluded,included:a.included,groups:a.groups,method:a.method,merge:a.merge,unit:a.unit,concept:a.concept,form:a.form,overlay:a.overlay,strict:true,tod:a.tod,radius:a.radius,target:a.target,stations};
 }
 async function fetchStops(t,data,signal){
  const [w,s,e,n]=t.bbox(data.poly);
@@ -280,8 +280,13 @@ function toolOptions(box,seed){
 }
 const choices=`<div class="ds-pair"><label>District<select class="ds-zone"></select></label><label>Commercial overlay<select class="ds-overlay"><option value="">None</option></select></label></div>`;
 const methodSelect=`<select class="ds-methodSel" aria-label="Boundary selection"><option value="snap">Snap to lots</option><option value="exact">Exact boundary</option><option value="inside">Fully inside</option></select>`;
+const modes='<div class="ds-row ds-work"><button data-work="study">Development Study</button><button data-work="map">Zoning Map Amendment</button></div>';
+function workflow(root,key){
+ root.dataset.work=key;
+ for(const b of root.querySelectorAll('button[data-work]'))b.setAttribute('aria-pressed',String(b.dataset.work===key));
+}
 function starter(box,seed,onPan){
- box.innerHTML=`<div class="ds-row"><button data-tool="draw">✎ Draw</button><button data-tool="pan">✥ Pan</button></div>`+choices+methodSelect+'<small class="ds-guidance"></small>';
+ box.innerHTML=modes+`<div class="ds-row"><button data-tool="draw">✎ Draw</button><button data-tool="pan">✥ Pan</button></div>`+choices+methodSelect+'<small class="ds-guidance"></small>';
  toolOptions(box,seed);
  const $=sel=>box.querySelector(sel),z=$('.ds-zone'),o=$('.ds-overlay'),method=$('.ds-methodSel');
  function setPan(v){onPan(v);$('[data-tool=draw]').setAttribute('aria-pressed',String(!v));$('[data-tool=pan]').setAttribute('aria-pressed',String(v))}
@@ -290,7 +295,9 @@ function starter(box,seed,onPan){
   Object.assign(seed,{zone:z.value,overlay:o.value,method:method.value});
   $('.ds-guidance').textContent=({snap:'Includes each lot touched. Drag to pan or use Pan.',exact:'Counts the area inside your line. Split lots require review.',inside:'Only lots entirely inside the drawing qualify.'})[method.value];
  }
- function sync(){z.value=seed.zone;o.value=seed.overlay;method.value=seed.method;update();setPan(false)}
+ for(const b of box.querySelectorAll('button[data-work]'))b.onclick=()=>{seed.work=b.dataset.work;sync()};
+ function sync(){workflow(box,seed.work||'map');z.value=seed.zone;o.value=seed.overlay;method.value=seed.method;update();setPan(false);
+ if(seed.work==='study')$('.ds-guidance').textContent='Draw the study boundary. Whole lots inside use mapped zoning. Select crossing lots to include them.'}
  z.onchange=o.onchange=method.onchange=update;
  $('[data-tool=draw]').onclick=()=>setPan(false);$('[data-tool=pan]').onclick=()=>setPan(true);
  sync();return {sync,setPan};
@@ -333,23 +340,23 @@ function guide(surface,project){
 function mount({host,data,t,adapter,onChange,onSave}){
  const s=state(data),root=document.createElement('section');root.className='ds-studio';
  root.innerHTML=`
- <div class="ds-key">Blue-gray existing · District color = illustrative fit · <b>Amber</b> approximate inset only</div>
+ ${modes}<div class="ds-key">Study perimeter navy · Proposal dashed · Cyan selected · Red excluded · District color = illustrative fit · <b>Amber</b> approximate inset only</div>
  <div class="ds-head"><div class="ds-kpi"><b>—</b><span>Potential homes</span></div><div class="ds-kpi"><b>—</b><span>Net vs existing</span></div><div class="ds-kpi"><b>—</b><span>3D estimate</span></div></div>
  <div class="ds-title"><span class="ds-count"></span><label><input class="ds-unit" type="number" min="200" max="5000" step="25"> sf / unit</label></div>
  <div class="ds-inspect" hidden></div>
  <div class="ds-row ds-tools"><button data-action="select">Select</button><button data-action="draw" title="Draw or resume a polygon (D)">✎ Draw</button><button data-action="paint" title="Drag over lots (B)">Brush</button><button data-action="pan" title="Pan (H) or hold Space">✥ Pan</button></div>
  <div class="ds-sites">
- <div class="ds-row"><button data-action="include">Include</button><button data-action="exclude">Exclude</button><button data-action="clear">Clear selection</button></div>
+ <div class="ds-row"><button data-action="include">Include / restore</button><button data-action="exclude">Exclude</button><button data-action="clear">Clear selection</button></div>
  <div class="ds-row"><button data-action="join">Assemble</button><button data-action="remove">Remove lot</button><button data-action="dissolve">Dissolve</button></div>
  <small class="ds-site-status"></small></div>
  <div class="ds-edit" hidden><span class="ds-draft-status"></span><div class="ds-row"><button data-action="vertex">Undo point</button><button class="ds-primary" data-action="finish">Finish</button><button data-action="cancel">Discard</button></div></div>
- <div class="ds-row ds-history"><button data-action="undo">↶ Undo</button><button data-action="redo">↷ Redo</button><button data-action="reset">Clear plan</button></div>
- <div class="ds-swatches"></div>`+choices+`
+ <div class="ds-row ds-history"><button data-action="undo">↶ Undo</button><button data-action="redo">↷ Redo</button><button data-action="reset">Reset scenario</button></div>
+ <div class="ds-amend"><div class="ds-swatches"></div>`+choices+`
  <button class="ds-token" draggable="true"></button><div class="ds-rule"></div>
  <div class="ds-pair"><label>Draw selection`+methodSelect+`</label><label>Brush &amp; drop<select class="ds-scope"><option value="lot">One lot</option><option value="block">Tax block</option><option value="zone">Same district</option></select></label></div>
  <div class="ds-row"><button data-action="last">Replace last</button><button data-action="all">Fill study</button></div>
- <div class="ds-message" role="status"></div><div class="ds-ops"></div>
- <div class="ds-pair"><label>Massing<select class="ds-form"></select></label><label>Build as<select class="ds-merge"><option value="no">Individual lots</option><option value="yes">Assemblage</option></select></label></div>
+ <div class="ds-message" role="status"></div><div class="ds-ops"></div></div>
+ <div class="ds-pair"><label>Massing<select class="ds-form"></select></label><label hidden>Build as<select class="ds-merge"><option value="no">Individual lots</option><option value="yes">Assemblage</option></select></label></div>
  <label class="ds-check"><input type="checkbox" class="ds-tod"> TOD · test subway density</label>
  <div class="ds-transit" hidden><div class="ds-pair"><label>Station radius<select class="ds-radius"><option value="0.25">¼ mile</option><option value="0.5">½ mile</option><option value="0.75">¾ mile</option></select></label><label>Raise to<select class="ds-target"></select></label></div><small class="ds-todstatus"></small></div>
  <label class="ds-check"><input type="checkbox" class="ds-concept"> Show unverified envelopes in amber</label>
@@ -375,7 +382,11 @@ function mount({host,data,t,adapter,onChange,onSave}){
  const overlay=$('.ds-overlay'),form=$('.ds-form'),tod=$('.ds-tod'),radius=$('.ds-radius'),target=$('.ds-target'),message=$('.ds-message');
  for(const [k,label] of Object.entries(forms))form.add(new Option(label,k));
  for(const d of targets)target.add(new Option(d,d));
+ for(const b of root.querySelectorAll('button[data-work]'))b.onclick=()=>{
+  stop();data.work=s.work=b.dataset.work;sync();setMode(s.work==='study'?'select':'');
+ };
  function sync(){
+  workflow(root,s.work||'map');
   if(mode!=='draw'){zone.value=s.zone;overlay.value=s.overlay}
   overlay.disabled=!supports(zone.value);if(overlay.disabled)overlay.value='';
   form.value=s.form;method.value=s.method;merge.value=s.merge?'yes':'no';concept.checked=s.concept;unit.value=s.unit;tod.checked=s.tod;radius.value=s.radius;target.value=s.target;
@@ -478,6 +489,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
  unit.onchange=()=>{unit.value=s.unit;onChange?.(true)};
  zone.onchange=()=>choose(zone.value);overlay.onchange=()=>choose(zone.value);
  function setMode(next){
+  if(['draw','paint'].includes(next)){s.work='map';workflow(root,'map')}
   guidePoint(null);up();mode=next;root.dataset.mode=mode;
   for(const a of ['select','paint','draw','pan'])btn(a).setAttribute('aria-pressed',String((mode||'pan')===a));
   $('.ds-edit').hidden=mode!=='draw'&&!points.length;adapter.mode(mode);
@@ -523,16 +535,17 @@ function mount({host,data,t,adapter,onChange,onSave}){
   k[0].textContent=fmt(units)+(unknown?'*':'');k[1].textContent=delta>0?'+'+fmt(delta):fmt(delta);
   const modeled=data.audit&&[...data.audit.values()].filter(v=>v.sf&&!v.sketch);
   k[2].textContent=modeled?.length?fmt(Math.floor(modeled.reduce((a,v)=>a+v.sf,0)/s.unit)):'—';
-  $('.ds-count').textContent=data.assigned.size+' of '+data.rows.length+' lots assigned';
+  $('.ds-count').textContent=new Set(data.sites.map(r=>r.source)).size+' sites · '+data.assigned.size+' rezoned';
   const total=key=>rows.reduce((a,r)=>a+(r[key]??0),0);
   $('.ds-summary').textContent=!rows.length?'Draw a shape or fill the study to start.':(unknown===rows.length?'No residential model':fmt(sf)+' sf residential ZFA')+' · '+fmt(total('commercial_zfa_sf'))+' sf commercial (separate)'+(unknown?' · * '+unknown+' unknown':'')+(data.sites.some(r=>r.split)?' · Split portions only':'')+' · Full redevelopment. Modeled housing excludes amber envelopes.';
+  if(rows.length&&rows.every(r=>r.delta_residential_zfa_sf!=null))$('.ds-summary').textContent+=' Change in residential capacity vs mapped '+fmt(total('delta_residential_zfa_sf'))+' sf.';
   if(data.errors||data.partial||data.skipped)$('.ds-summary').textContent+=' Incomplete geometry or inventory.';
  }
  function refresh(notify=false){
   if(notify)data.audit=null;
   hits=derive(data,t);sync();adapter.plans(data);adapter.highlight(data);metrics();
   btn('undo').disabled=!s.undo.length;btn('redo').disabled=!s.redo.length;
-  btn('reset').disabled=!s.ops.length&&!s.tod;btn('last').disabled=!s.ops.length;
+  btn('reset').disabled=!s.ops.length&&!s.tod&&!s.groups.length&&!s.excluded.length&&!s.included.length;btn('last').disabled=!s.ops.length;
   for(const a of ['csv','geo'])btn(a).disabled=!data.plans.size;
   const list=$('.ds-ops'),expanded=list.querySelector('details')?.open;list.replaceChildren();
   const group=new Map();for(const r of data.faces){
@@ -551,7 +564,7 @@ function mount({host,data,t,adapter,onChange,onSave}){
     const label=document.createElement('span');label.textContent=(op.zone||'Mapped')+(op.overlay?' / '+op.overlay:'')+' · '+hits[i]+' lots';row.append(label);
     const apply=document.createElement('button');apply.textContent='Replace';apply.title='Use selected zoning';apply.onclick=()=>replace(i);row.append(apply);
     if(op.kind==='polygon'){const edit=document.createElement('button');edit.textContent='Edit';edit.onclick=()=>startDraw(i);row.append(edit)}
-    const remove=document.createElement('button');remove.textContent='×';remove.title='Remove action '+(i+1);remove.onclick=()=>act(s.ops.filter((_,j)=>i!==j));row.append(remove);details.append(row)
+    const remove=document.createElement('button');remove.textContent='Delete';remove.title='Remove action '+(i+1);remove.onclick=()=>act(s.ops.filter((_,j)=>i!==j));row.append(remove);details.append(row)
    });list.append(details)
   }
   if(s.ops.length&&!data.plans.size&&!s.tod)message.textContent='No assigned lots. Choose Snap to lots and Replace last.';
@@ -562,9 +575,9 @@ function mount({host,data,t,adapter,onChange,onSave}){
   const a=e.target.closest('button[data-action]')?.dataset.action;if(!a)return;
   if(a==='clear'){data.selected.clear();data.focus=null;selection();return}
   if(['include','exclude','join','remove','dissolve'].includes(a)){modify(a);return}
-  if(a==='select'){stop();setMode('select');return}
+  if(a==='select'){s.work='study';stop();setMode('select');return}
   if(a==='draw'){startDraw();return}
-  if(a==='pan'){setMode('');return}
+  if(a==='pan'){stop();return}
   if(a==='paint'){stop();setMode('paint');message.textContent='Drag across study lots. Press H to pan.';return}
   if(a==='cancel'){stop();return}
   if(a==='vertex'){points.pop();draft();return}
@@ -572,7 +585,12 @@ function mount({host,data,t,adapter,onChange,onSave}){
   if(a==='last'){replace(s.ops.length-1);return}
   if(a==='undo'||a==='redo'){message.textContent='';stop();history(data,a==='redo');refresh(true);return}
   if(a==='all'){act([...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,method:s.method,ids:data.rows.map(r=>String(r.id))}]);return}
-  if(a==='reset'){lookup?.abort();s.tod=false;loading=false;act([]);return}
+  if(a==='reset'){
+   if(!confirm('Reset zoning, site choices and assumptions within this study boundary?'))return;
+   lookup?.abort();loading=false;stop();data.selected.clear();data.focus=null;
+   Object.assign(s,defaults(),{zone:'R7A',ops:[],undo:[],redo:[]});
+   Object.assign(screen,{minArea:5000,maxUnits:5,maxBuilt:50,share:100});refresh(true);return;
+  }
   if(a==='save'){onSave?.();return}
   const rec=records(data);if(!rec.length)return;
   if(a==='csv')studyDownload('csv',studyCSV(rec),'text/csv;charset=utf-8');
@@ -657,14 +675,15 @@ function mount({host,data,t,adapter,onChange,onSave}){
   if(e.ctrlKey||e.metaKey||e.altKey)return;
   if(k===' '&&mode){e.preventDefault();paused=mode;setMode('');return}
   if(k==='d'||k==='h'||k==='b'){e.preventDefault();btn(({d:'draw',h:'pan',b:'paint'})[k]).click();return}
+  if(k==='escape'&&(mode||points.length)){e.preventDefault();e.stopImmediatePropagation();stop();return}
   if(!mode&&!points.length)return;
-  if(k==='escape'){e.preventDefault();e.stopImmediatePropagation();stop()}
+
   if(k==='enter'&&mode==='draw'&&points.length>=3){e.preventDefault();e.stopImmediatePropagation();finish()}
  };
  document.addEventListener('keydown',key,{capture:true,signal:events.signal});
  document.addEventListener('keyup',e=>{if(e.key===' ')resume()},{signal:events.signal});
  window.addEventListener('blur',resume,{signal:events.signal});
- adapter.attach(click);refresh();setMode('');
+ adapter.attach(click);refresh();setMode(s.work==='study'?'select':'');
  if(data.draftStroke){({points,editing,mode}=data.draftStroke);delete data.draftStroke;setMode(mode);if(points.length)draft()}
  if(s.tod&&!s.stations.length)transit();
  return {refresh:()=>refresh(false),metrics,pause:()=>stop(),stash:()=>{data.draftStroke={points:copy(points),editing,mode};stop()},restore:()=>{if(data.draftStroke){({points,editing,mode}=data.draftStroke);delete data.draftStroke;setMode(mode);if(points.length)draft()}},destroy:()=>{active=false;lookup?.abort();events.abort();cancelAnimationFrame(frame);surface.removeEventListener('dragover',drag);surface.removeEventListener('drop',drop);stop();adapter.detach();root.remove()}};

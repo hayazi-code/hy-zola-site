@@ -1702,7 +1702,7 @@ function areaEditor(m,signal,view){
  el('neighborhood-camera').prepend(trigger);
  panel.className='az-panel ds-3d-panel';panel.hidden=true;panel.setAttribute('aria-label','Neighborhood district studio');
  panel.innerHTML=`
- <div class="az-row"><strong>Neighborhood plan</strong><button id="az-present" hidden aria-pressed="false">Present</button><button id="az-new" hidden>New area</button><button id="az-close" aria-label="Close district studio">×</button></div>
+ <div class="az-row"><strong>Neighborhood plan</strong><button id="az-present" hidden aria-pressed="false">Present</button><button id="az-new" hidden>New study</button><button id="az-close" aria-label="Close district studio">×</button></div>
  <div id="az-draw">
  <div class="ds-start" id="az-start"></div>
  <output id="az-count"></output>
@@ -1711,6 +1711,7 @@ function areaEditor(m,signal,view){
  </div>
  <div id="az-tools" hidden>
  <div class="az-row ds-compare"><button id="az-before">Existing</button><button id="az-after">Proposed</button></div>
+ <div class="az-alpha"><label>Existing<input type="range" min="0" max="100" value="94" data-volume="neighborhood-buildings"></label><label>Proposed<input type="range" min="0" max="100" value="96" data-volume="az-volumes"></label><label>Amber<input type="range" min="0" max="100" value="28" data-volume="az-amber"></label></div>
  <div id="az-inventory"></div>
  <output id="az-report" aria-live="polite"></output><details id="az-errors" hidden><summary>Review exceptions</summary><small></small></details>
  <div id="az-studio"></div><section id="az-notes" hidden></section>
@@ -1732,6 +1733,7 @@ function areaEditor(m,signal,view){
  m.addLayer({id:'az-choice',type:'line',source:'az-choice',paint:{'line-color':['get','color'],'line-width':4}});
  m.addLayer({id:'az-draft',type:'line',source:'az-draft',paint:{'line-color':'#143e7c','line-width':3,'line-dasharray':[2,1]}});
  m.addLayer({id:'az-points',type:'circle',source:'az-points',paint:{'circle-radius':5,'circle-color':'#fff','circle-stroke-color':'#103d65','circle-stroke-width':2}});
+ for(const slider of panel.querySelectorAll('[data-volume]'))slider.oninput=()=>m.setPaintProperty(slider.dataset.volume,'fill-extrusion-opacity',slider.valueAsNumber/100);
  let points=[],study,drawing=false,busy=false,version=0,lookup,after=false,cache=new Map(),studio,studioClick,markers=[],pan=false;
  function present(on){
   if(on){
@@ -1783,7 +1785,7 @@ function areaEditor(m,signal,view){
   const adapter={
    project,guide,surface:m.getCanvasContainer(),coord(e){const rect=m.getCanvas().getBoundingClientRect();return m.unproject([e.clientX-rect.left,e.clientY-rect.top]).toArray()},
    attach(fn){studioClick=fn},detach(){studioClick=null;clearMarkers()},
-   mode(next){if(signal.aborted)return;if(next&&!after)render(true);m.getCanvas().style.cursor=next?'crosshair':'grab';if(next==='paint')m.dragPan.disable();else m.dragPan.enable()},
+   mode(next){if(signal.aborted)return;if(next&&next!=='select'&&!after)render(true);m.getCanvas().style.cursor=next?'crosshair':'grab';if(next==='paint')m.dragPan.disable();else m.dragPan.enable()},
    draft(points,move){clearMarkers();src('az-draft',points.length<2?[]:[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:points.length>2?[...points,points[0]]:points}}]);
     for(const [i,p] of points.entries()){const corner=document.createElement('div');corner.className='ds-corner';const marker=new maplibregl.Marker({element:corner,draggable:true}).setLngLat(p).addTo(m);marker.on('dragend',()=>move(i,marker.getLngLat().toArray()));markers.push(marker)}
    },
@@ -1816,7 +1818,7 @@ function areaEditor(m,signal,view){
   trigger.setAttribute('aria-pressed','false');picker.disabled=false;el('pick').hidden=false;m.doubleClickZoom.enable();m.getCanvas().style.cursor='';
  }
  trigger.onclick=()=>panel.hidden?start():stop();
- ui('close').onclick=stop;ui('new').onclick=draw;ui('clear').onclick=()=>{points=[];outline()};ui('undo').onclick=()=>{points.pop();outline()};
+ ui('close').onclick=stop;ui('new').onclick=()=>{if(confirm('Start a new study? Applying the next boundary replaces this plan.'))draw()};ui('clear').onclick=()=>{if(points.length&&!confirm('Clear draft corners?'))return;points=[];outline()};ui('undo').onclick=()=>{points.pop();outline()};
  ui('reuse').onclick=()=>show(bridge.current);
  ui('find').onclick=async()=>{
   if(busy||points.length<3)return;
@@ -1848,9 +1850,9 @@ function areaEditor(m,signal,view){
   for(const name of ['az-land','az-edges','az-shapes','az-ring','az-stop'])m.setLayoutProperty(name,'visibility',proposed?'visible':'none');
   for(const key of ['before','after'])ui(key).setAttribute('aria-pressed',String((key==='after')===after));
   panel.classList.toggle('baseline',!proposed);
-  if(!proposed||!data.plans.size){
+  if(!proposed||!data.sites.length){
    original();src('az-volumes',[]);
-   ui('report').textContent=proposed?'No lots assigned. Use Snap to lots and Fill study.':'Existing buildings · reported roof heights';
+   ui('report').textContent=proposed?'No development sites. Select lots to include or draw a proposal.':'Existing buildings · reported roof heights';
    return;
   }
   const stale=()=>signal.aborted||rev!==version;
