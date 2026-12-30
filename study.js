@@ -1420,6 +1420,42 @@ async function loadCell({x,y,width,height},signal){
  if(!Array.isArray(data.features))throw Error('Invalid building footprint response');
  return data;
 }
+function zoneView(m,signal){
+ const button=document.createElement('button');button.textContent='Zoning';button.id='s-zones';
+ el('neighborhood-camera').append(button);
+ let on=flags.zoning,controller,timer,labels=[];
+ m.addSource('plan-zoning',{type:'geojson',data:fc([])});
+ m.addLayer({id:'plan-zone-fill',type:'fill',source:'plan-zoning',paint:{'fill-color':['get','ink'],'fill-opacity':.29}},'missing-roof-height');
+ m.addLayer({id:'plan-zone-edge',type:'line',source:'plan-zoning',paint:{'line-color':'#6e486c','line-width':1.4}},'missing-roof-height');
+ function wipe(){controller?.abort();for(const l of labels)l.remove();labels=[]}
+ async function update(){
+  wipe();button.setAttribute('aria-pressed',String(on));button.textContent='Zoning';
+  if(!on||m.getZoom()<13){m.getSource('plan-zoning').setData(fc([]));if(on)button.textContent='Zoning · zoom in';return}
+  const ac=controller=new AbortController(),b=m.getBounds();
+  const box=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()];
+  const [xmin,ymin,xmax,ymax]=box;
+  try{
+   const data=await request(apiLayer('zoning'),{...gisParams(JSON.stringify({xmin,ymin,xmax,ymax,spatialReference:{wkid:4326}}),'esriGeometryEnvelope'),outFields:'ZONEDIST'},ac.signal);
+   if(signal.aborted||ac.signal.aborted)return;
+   const features=data.features.map(f=>turf.feature(f.geometry,{ink:zoneColor(f.properties.ZONEDIST),name:f.properties.ZONEDIST}));
+   m.getSource('plan-zoning').setData(fc(features));
+   const used=[];
+   for(const f of features){
+    if(labels.length>=15)break;
+    try{
+     const cut=turf.bboxClip(f,box);if(turf.area(cut)<60)continue;
+     const pt=turf.pointOnFeature(cut).geometry.coordinates,q=m.project(pt);
+     if(q.x<40||q.y<95||used.some(x=>x.dist(q)<104))continue;
+     used.push(q);const tag=document.createElement('span');tag.className='plan-maplabel';tag.textContent=f.properties.name;
+     labels.push(new maplibregl.Marker({element:tag}).setLngLat(pt).addTo(m));
+    }catch{}
+   }
+  }catch{if(!ac.signal.aborted){button.textContent='Zoning unavailable';m.getSource('plan-zoning')?.setData(fc([]))}}
+ }
+ const move=()=>{clearTimeout(timer);timer=setTimeout(update,140)};
+ button.onclick=()=>{on=!on;update()};m.on('moveend',move);update();
+ signal.addEventListener('abort',()=>{m.off('moveend',move);clearTimeout(timer);wipe();button.remove()},{once:true});
+}
 function landUseView(m,signal){
  const button=document.createElement('button'),legend=document.createElement('details');
  button.textContent='Land use';button.id='s-land-use';button.setAttribute('aria-pressed','false');
@@ -1472,6 +1508,7 @@ function landUseView(m,signal){
  }
  m.useFootprints=features=>{buildings=features;if(on)update()};
  button.onclick=()=>{on=!on;button.setAttribute('aria-pressed',String(on));legend.hidden=!on;legend.open=on;update()};
+ if(flags.landuse){button.click();legend.open=false}
  signal.addEventListener('abort',()=>{pending?.abort();button.remove();legend.remove()},{once:true});
 }
 
@@ -1664,15 +1701,15 @@ function areaEditor(m,signal,view){
  panel.innerHTML=`
  <div class="az-row"><strong>Neighborhood plan</strong><button id="az-new" hidden>New area</button><button id="az-close" aria-label="Close district studio">×</button></div>
  <div id="az-draw">
- <small>Outline the study area first. Include whole tax lots for massing. Drag to pan.</small>
+ <div class="ds-start" id="az-start"></div>
  <output id="az-count"></output>
- <div class="az-row"><button id="az-undo">Undo</button><button id="az-clear">Clear</button><button id="az-find" class="az-primary">Find lots</button></div>
+ <div class="az-row"><button id="az-undo">Undo</button><button id="az-clear">Clear</button><button id="az-find" class="az-primary">Apply</button></div>
  <button id="az-reuse">Use current study</button>
  </div>
  <div id="az-tools" hidden>
  <div class="az-row ds-compare"><button id="az-before">Existing</button><button id="az-after">Proposed</button></div>
  <div id="az-inventory"></div>
- <output id="az-report" aria-live="polite"></output><details id="az-errors" hidden><summary>Why some lots stayed existing</summary><small></small></details>
+ <output id="az-report" aria-live="polite"></output><details id="az-errors" hidden><summary>Review exceptions</summary><small></small></details>
  <div id="az-studio"></div>
 
  <details><summary>3D model limitations</summary><small>Residential capacity study on whole tax lots. Frontage-matched residential fits use encoded FAR, height, setback and yard rules; unresolved frontage keeps the original building. Verify each fit separately. Existing footprints may overlap if BBLs do not match. The 3D budget is capped to 350 assigned lots per view; the district plan and exports include all assigned lots.</small></details>
@@ -1690,7 +1727,9 @@ function areaEditor(m,signal,view){
  extrusion(m,'az-volumes',['get','ink'],.96);
  m.addLayer({id:'az-draft',type:'line',source:'az-draft',paint:{'line-color':'#143e7c','line-width':3,'line-dasharray':[2,1]}});
  m.addLayer({id:'az-points',type:'circle',source:'az-points',paint:{'circle-radius':5,'circle-color':'#fff','circle-stroke-color':'#103d65','circle-stroke-width':2}});
- let points=[],study,drawing=false,busy=false,version=0,lookup,after=false,cache=new Map(),studio,studioClick,markers=[];
+ let points=[],study,drawing=false,busy=false,version=0,lookup,after=false,cache=new Map(),studio,studioClick,markers=[],pan=false;
+ const first=HYDistrictStudio.starter(ui('start'),bridge.seed,v=>{pan=v;if(drawing)m.getCanvas().style.cursor=v?'grab':'crosshair'});
+ dialog.addEventListener('keydown',e=>{if(drawing&&!e.target.closest('input,select,textarea')&&['h','d'].includes(e.key.toLowerCase()))first.setPan(e.key.toLowerCase()==='h')},{signal});
  const fmt=n=>Math.round(n).toLocaleString('en-US');
  function original(exclude=[]){
   for(const [id,op] of [['neighborhood-buildings','>'],['missing-roof-height','==']]){
@@ -1711,7 +1750,7 @@ function areaEditor(m,signal,view){
  }
  function draw(){
   studio?.destroy();studio=null;clear();points=[];drawing=true;ui('new').hidden=true;ui('draw').hidden=false;ui('tools').hidden=true;m.getCanvas().style.cursor='crosshair';
-  ui('reuse').hidden=!bridge.current;outline();
+  ui('reuse').hidden=!bridge.current;first.sync();outline();
  }
  function frame(data){
   const wide=m.getContainer().clientWidth>820;
@@ -1722,27 +1761,29 @@ function areaEditor(m,signal,view){
   studio?.destroy();clear();study=data;cache=new Map();drawing=false;
   ui('new').hidden=false;ui('draw').hidden=true;ui('tools').hidden=false;m.getCanvas().style.cursor='';
   src('az-outline',[data.poly]);
-  const count=data.rows.filter(r=>r.part).length;
-  ui('inventory').textContent=fmt(data.rows.length-count)+' whole lots · '+fmt(count)+' partial excluded'+(data.partial||data.skipped?' · Incomplete inventory':'');
+  ui('inventory').hidden=true;
   const adapter={
    surface:m.getCanvasContainer(),coord(e){const rect=m.getCanvas().getBoundingClientRect();return m.unproject([e.clientX-rect.left,e.clientY-rect.top]).toArray()},
    attach(fn){studioClick=fn},detach(){studioClick=null;clearMarkers()},
-   mode(next){if(next&&!after)render(true);m.getCanvas().style.cursor=next?'crosshair':''},
+   mode(next){if(signal.aborted)return;if(next&&!after)render(true);m.getCanvas().style.cursor=next?'crosshair':'grab';if(next==='paint')m.dragPan.disable();else m.dragPan.enable()},
    draft(points,move){clearMarkers();src('az-draft',points.length<2?[]:[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:points.length>2?[...points,points[0]]:points}}]);
     for(const [i,p] of points.entries()){const corner=document.createElement('div');corner.className='ds-corner';const marker=new maplibregl.Marker({element:corner,draggable:true}).setLngLat(p).addTo(m);marker.on('dragend',()=>move(i,marker.getLngLat().toArray()));markers.push(marker)}
    },
-   plans(data){src('az-transit',data.rings);const faces=data.rows.map(r=>{const d=data.plans.get(r.id),ink=r.part?'#c87c0d':d?data.colors.get(d):'#8795a2',overlay=data.overlays.has(r.id);return turf.feature(r.hit.geometry,{lot:r.id,ink,overlay,edge:overlay?'#e02174':ink})});src('az-parcels',faces);
-    src('az-shapes',HYDistrictStudio.state(data).ops.filter(op=>op.kind==='polygon').map(op=>turf.polygon([[...op.points,op.points[0]]],{ink:data.colors.get(op.zone)||'#505b6a'})))
+   plans(data){
+    src('az-transit',data.rings);src('az-outline',[data.poly]);
+    const faces=data.sites.map(r=>{const d=data.plans.get(r.id),ink=data.colors.get(d),overlay=data.overlays.has(r.id);return turf.feature(r.f.geometry,{lot:r.id,ink,overlay,edge:overlay?'#e02174':ink})});
+    for(const r of data.rows)if(!data.assigned.has(r.id))faces.push(turf.feature(r.f.geometry,{lot:r.id,ink:'#97aabd',edge:'#52697e',overlay:false}));
+    src('az-parcels',faces);
    }
   };
-  studio=HYDistrictStudio.mount({host:ui('studio'),data,t:turf,adapter,onChange:()=>{bridge.refresh();render(true)},onSave:()=>bridge.save()});
+  studio=HYDistrictStudio.mount({host:ui('studio'),data,t:turf,adapter,onChange:()=>{render(true)},onSave:()=>bridge.save()});
   frame(data);render(true);
  }
  function start(){
   if(picker.getAttribute('aria-pressed')==='true')picker.click();
   picker.disabled=true;m.areaActive=true;trigger.setAttribute('aria-pressed','true');panel.hidden=false;
   el('pick').hidden=true;m.doubleClickZoom.disable();
-  if(bridge.current)show(bridge.current);else draw();
+  if(bridge.current)show(bridge.current);else{draw();points=bridge.initial;outline()}
  }
  function stop(){
   lookup?.abort();busy=false;drawing=false;studio?.destroy();studio=null;clear();panel.hidden=true;m.areaActive=false;
@@ -1768,6 +1809,7 @@ function areaEditor(m,signal,view){
  m.on('click',e=>{
   if(!m.areaActive||busy)return;
   if(drawing){
+   if(pan)return;
    if(points.length>=3&&m.project(points[0]).dist(e.point)<10){ui('find').click();return}if(!points.some(pt=>m.project(pt).dist(e.point)<4)){points.push(e.lngLat.toArray());outline()}
   }else studioClick?.(e.lngLat.toArray());
  });
@@ -1775,46 +1817,57 @@ function areaEditor(m,signal,view){
   const rev=++version,data=study,t=window.turf;
   after=proposed;ui('errors').hidden=true;
   for(const name of ['az-land','az-edges','az-shapes','az-ring','az-stop'])m.setLayoutProperty(name,'visibility',proposed?'visible':'none');
-  original();src('az-volumes',[]);
   for(const key of ['before','after'])ui(key).setAttribute('aria-pressed',String((key==='after')===after));
   if(!proposed||!data.plans.size){
    original();src('az-volumes',[]);
-   ui('report').textContent=proposed?'Apply a district to begin.':'Existing buildings · reported roof heights';
+   ui('report').textContent=proposed?'No lots assigned. Use Snap to lots and Fill study.':'Existing buildings · reported roof heights';
    return;
   }
   const stale=()=>signal.aborted||rev!==version;
   ui('report').textContent='Matching streets and fitting buildings…';
-  data.streets??=studyStreets(t,t.bbox(data.poly)).catch(()=>[]);
+  data.streets??=studyStreets(t,t.bbox(t.featureCollection(data.rows.map(r=>r.f)))).catch(()=>[]);
   const streets=await data.streets;if(stale())return;
-  const features=[],ids=[],audit=new Map(),settings=HYDistrictStudio.state(data);let sf=0,review=0,failed=0,n=0,omitted=0;
-  for(const r of data.rows){
-   const d=data.plans.get(r.id);if(!d||r.part)continue;
-   if(++n>350){omitted++;continue}
+  const features=[],ids=[],audit=new Map(),settings=HYDistrictStudio.state(data),jobs=HYDistrictStudio.jobs(data,t);
+  let sf=0,failed=0,n=0,omitted=0,sketches=0,assembled=0,modeled=0;
+  for(const {r,d,o,members} of jobs){
+   if(++n>350){omitted+=members.length;continue}
    if(n%6===0){
-    ui('report').textContent='Fitting lot '+n+' of '+Math.min(350,data.plans.size)+'…';
+    ui('report').textContent='Fitting site '+n+' of '+Math.min(350,jobs.length)+'…';
     await new Promise(resolve=>setTimeout(resolve,0));if(stale())return;
    }
-   const o=data.overlays.get(r.id)||'',key=[r.id,d,o,settings.form,settings.strict].join('|');
+   const key=[r.id,d,o,settings.form,settings.strict,r.regulatory?.reason].join('|');
    try{
     if(!cache.has(key))cache.set(key,HYDistrictStudio.fitSite(t,r,d,o,settings,streets));
-    const fit=cache.get(key),{mass,...record}=fit;audit.set(r.id,record);
-    if(!mass.length){failed++;continue}
-    if(r.regulatory?.reason||!r.regulatory)review++;
-    ids.push(String(r.id));sf+=fit.sf;
-    for(const layer of mass)features.push(t.feature(layer.geometry,{...layer.properties,ink:data.colors.get(d),lot:r.id,district:d}));
-   }catch{audit.set(r.id,{status:'Geometry error'});failed++}
+    let {mass,...record}=cache.get(key);
+    if(!mass.length&&settings.concept){
+     const l=HYZoning.districtLimits(d,o,'no'),area=r.f.properties.LotArea||r.whole*10.76391;
+     if(l?.residential&&!l.low&&!l.mihMappingRequired&&/Frontage unresolved|Exact lot portion|geography|mapped|special district|MIH area|overlay|Verify|district/i.test(record.status)){
+      mass=HYZoning.sketchSite(t,r.f,l,area*l.residential);
+      if(mass.length){record={status:'Amber sketch · '+record.status,sketch:true,roof:mass.at(-1).properties.high/.3048,sf:mass.reduce((n,v)=>n+v.properties.sf,0)};sketches++}
+     }
+    }
+    for(const row of members){
+     const share=members.length===1?1:(row.f.properties.LotArea||row.whole*10.76391)/r.f.properties.LotArea;
+     audit.set(row.id,{...record,site:members.length>1?r.id:'',sf:record.sf==null?null:record.sf*share});
+    }
+    if(!mass.length){failed+=members.length;continue}
+    if(!record.sketch){sf+=record.sf;modeled++}
+    if(members.length>1)assembled++;
+    for(const row of members)ids.push(String(row.source));
+    for(const layer of mass)features.push(t.feature(layer.geometry,{...layer.properties,ink:record.sketch?'#efa333':data.colors.get(d),lot:r.id,district:d}));
+   }catch{for(const row of members)audit.set(row.id,{status:'Geometry error'});failed+=members.length}
   }
   if(stale())return;
-  if(failed){
+  if(failed||sketches){
    const counts=new Map();
-   for(const a of audit.values())if(!a.sf)counts.set(a.status,(counts.get(a.status)||0)+1);
+   for(const a of audit.values())if(!a.sf||a.sketch)counts.set(a.status,(counts.get(a.status)||0)+1);
    ui('errors').querySelector('small').textContent=[...counts].map(([label,count])=>count+' × '+label).join(' · ');
    ui('errors').hidden=false;
   }
-  data.audit=audit;original(ids);src('az-volumes',features);
-  ui('report').textContent=fmt(sf)+' gross sf modeled · '+ids.length+' residential fits · '+review+' flagged'+(failed?' · '+failed+' unresolved, kept existing':'')+(omitted?' · '+omitted+' omitted from 3D for performance (included in export)':'');
+  data.audit=audit;original([...new Set(ids)]);src('az-volumes',features);studio?.metrics();
+  ui('report').textContent=fmt(sf)+' gross sf · '+modeled+' fitted sites'+(assembled?' · '+assembled+' assembled':'')+(sketches?' · '+sketches+' amber sketches excluded':'')+(failed?' · '+failed+' unresolved':'')+(omitted?' · '+omitted+' omitted (3D limit)':'');
  }
- signal.addEventListener('abort',()=>{lookup?.abort();studio?.destroy();clearMarkers();panel.remove();trigger.remove()},{once:true});
+ signal.addEventListener('abort',()=>{lookup?.abort();if(drawing&&!bridge.current)bridge.takeDraft(points);studio?.stash();studio?.destroy();clearMarkers();panel.remove();trigger.remove()},{once:true});
  if(view.area)start();
 }
 function showBuildout(m,scenario,signal){
@@ -1856,7 +1909,7 @@ window.openNeighborhood=async(view,returnToMap,replaceView=false)=>{
  const signal=open('neighborhood',view.scenario?.title||'NYC building footprints',replaceView);
  if(!signal)return;
  try{
-  await dependencies(false);
+  await dependencies(true);
   if(signal.aborted)return;
   const canvas=el('map');
   // Match approximate ground area across the two viewport sizes. Leaflet uses
@@ -1875,7 +1928,7 @@ window.openNeighborhood=async(view,returnToMap,replaceView=false)=>{
     paint:{'fill-color':'#8069a0','fill-opacity':.45}});
    extrusion(m,id,'#8ca4bc',.94,['>',['get','high'],0]);
 
-   landUseView(m,signal);watchNeighborhood(m,signal);
+   landUseView(m,signal);zoneView(m,signal);watchNeighborhood(m,signal);
    if(view.scenario)showBuildout(m,view.scenario,signal);
    else {
     enableNeighborhoodSelection(m,signal,view,returnToMap,zoomOffset);

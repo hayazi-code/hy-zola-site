@@ -705,7 +705,7 @@ function bindControls(){
    const nextZoom=Math.round(zoom);
    if(!next.equals(map.getCenter())||nextZoom!==map.getZoom())map.setView(next,nextZoom,{animate:false});
   };
-  if(window.areaWorkspace?.current&&!DOM('area-panel').hidden)return window.areaWorkspace.open();
+  if(window.areaWorkspace&&!DOM('area-panel').hidden)return window.areaWorkspace.open();
   // Use the highlighted feature even when only the quick preview is open.
   if(currentParcel&&HYGeo.validParcel(currentParcel)){
    return window.openStudy(currentParcel,{view,returnToMap});
@@ -741,6 +741,13 @@ function start(){
  map.on('moveend',refreshMap);
  map.on('click',e=>inspectAt(e.latlng));
  setupStudyArea();
+ for(const key of ['zoning','landuse']){
+  const check=DOM('layer-'+key),btn=DOM('plan-'+key);
+  const sync=()=>{btn.setAttribute('aria-pressed',String(check.checked));window.areaWorkspace.refresh()};
+  btn.onclick=()=>{check.click();sync()};check.addEventListener('change',sync);sync();
+ }
+ if(direct){if(!flags.landuse)DOM('plan-landuse').click();setLegendExpanded(false)}
+
  if(direct)DOM("area-open").click();
 
  refreshMap();
@@ -847,9 +854,9 @@ function readStudy(t,file){
   check(t.booleanValid(f)&&t.area(f)>0);
   return f;
  }
- check(boundary.type==='Polygon'&&boundary.coordinates.length===1&&boundary.coordinates[0].length<=2001);
+ check(['Polygon','MultiPolygon'].includes(boundary.type));
  const poly=feature(boundary,{});
- check(!t.kinks(poly).features.length&&t.area(poly)>=1);
+ check(t.area(poly)>=1);
  const ids=new Set();
  const rows=parcels.map(({geometry,properties:p})=>{
   const props={};
@@ -872,7 +879,7 @@ function readStudy(t,file){
    return feature(f.geometry,field?{[field]:f.properties[field]}:{});
   })??null;
  }
- const audits=HYZoning.areaRegulatory(t,rows,clean);
+ const audits=HYZoning.areaRegulatory(t,rows.map(r=>({...r,hit:r.f})),clean);
  rows.forEach((r,i)=>r.regulatory=audits[i]);
  HYZoning.areaCapacity(rows,draft.zone,draft.overlay,draft.band);
  const data={rows,poly,draft,sources:clean,partial,skipped,captured};
@@ -887,11 +894,31 @@ function setupStudyArea(){
  const launch=DOM('area3-launch');
  const bridge=window.areaWorkspace={
   current:null,
+  seed:{zone:'R7A',overlay:'',method:'snap'},
+  get initial(){return mode==='draw'?points.map(p=>[p.lng,p.lat]):[]},
+  get drawing(){return mode==='draw'},
+  takeDraft(coords){
+   points=coords.map(([x,y])=>L.latLng(y,x));history=[];first.sync();draw();
+  },
+  async extend(data,p,signal){
+   const t=window.turf;
+   const poly=t.union(t.featureCollection([data.poly,p]));
+   const {rows:added,partial,skipped}=await queryLots(t,p,signal,()=>{});
+   if(signal.aborted)throw Error('Cancelled');
+   const index=new Map(data.rows.map(r=>[r.id,r.f]));for(const r of added)index.set(r.id,r.f);
+   if(index.size>5000||partial)throw Error('Area too large. Try a smaller shape.');
+   const rows=[...index.values()].map(f=>clipStudyLot(t,poly,f)).filter(Boolean);
+   const sources=await auditLots(t,rows,signal);
+   if(signal.aborted)throw Error('Cancelled');
+   Object.assign(data,{poly,rows,sources,skipped:data.skipped+skipped,captured:new Date().toISOString(),streets:null});
+   data.studio.stations=[];
+  },
+
   refresh(){studio?.refresh()},
   save(){if(bridge.current)saveScenario(bridge.current)},
   open(){
-   studio?.pause();const c=map.getCenter();
-   window.openNeighborhood({camera:{center:[c.lng,c.lat],zoom:map.getZoom()-1,pitch:48},zoomOffset:-1,area:true},()=>bridge.refresh(),true);
+   studio?.stash();const c=map.getCenter();
+   window.openNeighborhood({camera:{center:[c.lng,c.lat],zoom:map.getZoom()-1,pitch:48},zoomOffset:-1,area:true},()=>{bridge.refresh();studio?.restore();if(bridge.current)frame(bridge.current)},true);
   },
   async lookup(coords,signal){
    if(signal.aborted)return;
@@ -904,6 +931,8 @@ function setupStudyArea(){
  };
  launch.onclick=bridge.open;
  let draft={},points=[],mode='off',controller,library,history=[],resumeZoom=false,studio,retainedScenario;
+ const seed=bridge.seed;let pan=false;const first=HYDistrictStudio.starter(DOM('area-start'),seed,v=>{pan=v;root.classList.toggle('area-drawing',mode==='draw'&&!v)});
+
  const fmt=n=>Math.round(n).toLocaleString('en-US');
  const fileStatus=DOM('file-status'),fileInput=DOM('study-file');
  function enableFiles(enabled){
@@ -917,10 +946,10 @@ function setupStudyArea(){
    if(file.size>32*1024*1024)throw Error();
    const t=await geometryLibrary(),data=readStudy(t,JSON.parse(await file.text()));
    retainedScenario=null;stop();draft=data.draft;history=[];
-   points=data.poly.geometry.coordinates[0].slice(0,-1).map(([x,y])=>L.latLng(y,x));
+   points=(data.poly.geometry.type==='Polygon'?data.poly.geometry.coordinates[0]:data.poly.geometry.coordinates[0][0]).slice(0,-1).map(([x,y])=>L.latLng(y,x));
    display(data);
    fileStatus.textContent='Recalculated locally from saved inputs · '+data.captured+' · Geography unverified. Edit and Find lots to refresh public data.';
-   if(innerWidth<=820)map.fitBounds(L.latLngBounds(points),{maxZoom:19,animate:false});
+   if(innerWidth<=820)frame(data);
   }catch{fileStatus.textContent='Cannot open study. Check version 1, geometry and settings (32 MB limit).'}
  };
  function geometryLibrary(){
@@ -939,12 +968,12 @@ function setupStudyArea(){
   if(drawing&&mode!=='draw'){resumeZoom=map.doubleClickZoom.enabled();map.doubleClickZoom.disable();map.closePopup()}
   if(!drawing&&mode==='draw'&&resumeZoom)map.doubleClickZoom.enable();
   mode=next;
-  root.classList.toggle('area-drawing',drawing);
+  root.classList.toggle('area-drawing',drawing&&!pan);DOM('area-start').hidden=!drawing;DOM('area-layers').hidden=next==='off';
   panel.hidden=mode==='off';
   button.setAttribute('aria-expanded',String(!panel.hidden));
   button.textContent=panel.hidden&&points.length?'Resume studio':panel.hidden?'District studio':'Hide studio';
   DOM('area-undo').hidden=DOM('area-finish').hidden=!drawing;
-  DOM('area-edit').hidden=drawing;
+  DOM('area-edit').hidden=true;
   DOM('area-finish').disabled=points.length<3;
   DOM('area-undo').disabled=!history.length;
   DOM('area-clear').disabled=!points.length;
@@ -952,7 +981,7 @@ function setupStudyArea(){
  function stop(){controller?.abort();controller=null}
  function draw(){
   studio?.destroy();studio=null;bridge.current=null;launch.hidden=true;stop();enableFiles(false);fileStatus.textContent='';controls('draw');layer.clearLayers();results.replaceChildren();
-  msg.textContent=points.length<3?'Click around the study area · '+points.length+'/3 minimum. Use public sites only.':points.length+' corners · Drag to edit. Enter or click the first corner to find lots. NYC GIS receives the extent.';
+  msg.textContent=points.length<3?'Click corners · '+points.length+'/3 minimum. Public sites only.':points.length+' corners · Drag to edit. Enter or click the first corner to find lots. NYC GIS receives the extent.';
   if(points.length>1)(points.length>2?L.polygon:L.polyline)(points,{...style,color:'#174c85',weight:3,fillOpacity:.08}).addTo(layer);
   points.forEach((p,i)=>{
    const m=L.marker(p,{draggable:true,title:'Corner '+(i+1),icon:L.divIcon({className:'area-handle',iconSize:[20,20]})}).addTo(layer);
@@ -960,7 +989,7 @@ function setupStudyArea(){
   });
  }
  root.addEventListener('click',e=>{
-  if(mode!=='draw'||e.target.closest('.leaflet-control,.leaflet-marker-icon,.leaflet-popup'))return;
+  if(mode!=='draw'||e.target.closest('.leaflet-control,.leaflet-marker-icon,.leaflet-popup'))return;if(pan){e.stopImmediatePropagation();return}
   e.stopImmediatePropagation();e.preventDefault();
   const p=map.mouseEventToLatLng(e);
   if(points.length>=3&&map.latLngToContainerPoint(points[0]).distanceTo(map.latLngToContainerPoint(p))<9){DOM('area-finish').click();return}
@@ -977,8 +1006,8 @@ function setupStudyArea(){
  DOM('area-close').onclick=hide;
  DOM('area-undo').onclick=()=>{if(history.length){points=history.pop();draw()}};
  DOM('area-edit').onclick=()=>{if(bridge.current)retainedScenario={...HYDistrictStudio.snapshot(bridge.current),stations:[]};draw()};
- DOM('area-clear').onclick=()=>{retainedScenario=null;draft={};points=[];history=[];draw()};
- document.addEventListener('keydown',e=>{if(panel.hidden||document.querySelector('dialog[open]')||e.target.closest('input,select,textarea'))return;if(e.key==='Escape')hide();if(mode==='draw'&&e.key==='Enter'&&points.length>=3){e.preventDefault();DOM('area-finish').click()}});
+ DOM('area-clear').onclick=()=>{retainedScenario=null;draft={};points=[];history=[];first.sync();draw()};
+ document.addEventListener('keydown',e=>{if(panel.hidden||document.querySelector('dialog[open]')||e.target.closest('input,select,textarea'))return;if(mode==='draw'&&['h','d'].includes(e.key.toLowerCase()))first.setPan(e.key.toLowerCase()==='h');if(e.key==='Escape')hide();if(mode==='draw'&&e.key==='Enter'&&points.length>=3){e.preventDefault();DOM('area-finish').click()}});
  DOM('area-finish').onclick=async()=>{
   if(points.length<3||mode!=='draw')return;
   controls('loading');layer.clearLayers();
@@ -992,13 +1021,29 @@ function setupStudyArea(){
    if(area<1||t.kinks(poly).features.length||!t.booleanValid(poly)){
     draw();msg.textContent='Use a non-crossing boundary with positive area. Drag a corner or undo.';return;
    }
+   const {rows,partial,skipped}=await queryLots(t,poly,ac.signal,text=>msg.textContent=text);
+   if(ac.signal.aborted)return;
+   let sources;
+   if(rows.length){
+    msg.textContent='Checking mapped district and overlay geography…';
+    sources=await auditLots(t,rows,ac.signal);
+    if(ac.signal.aborted)return;
+   }
+   display({rows,poly,partial,skipped,sources,captured:new Date().toISOString()});
+  }catch{
+   if(ac.signal.aborted)return;
+   draw();msg.textContent='Area lookup failed. Your boundary is preserved. Retry or draw a smaller area.';
+  }
+ };
+
+ async function queryLots(t,poly,signal,progress){
    const [xmin,ymin,xmax,ymax]=t.bbox(poly);
    const q={...gisParams(JSON.stringify({xmin,ymin,xmax,ymax,spatialReference:{wkid:4326}}),'esriGeometryEnvelope'),outFields:FIELDS.lots,orderByFields:'BBL ASC',resultRecordCount:500,resultOffset:0};
    const seen=new Set(),rows=[];let partial=false,skipped=0,sources;
    for(let page=0;page<10;page++){
-    msg.textContent='Checking MapPLUTO · '+fmt(q.resultOffset)+' records reviewed';
-    const data=await request(apiLayer('lots'),{...q},ac.signal,{cache:false});
-    if(ac.signal.aborted)return;
+    progress('Checking MapPLUTO · '+fmt(q.resultOffset)+' records reviewed');
+    const data=await request(apiLayer('lots'),{...q},signal,{cache:false});
+    if(signal.aborted)throw Error('Cancelled');
     if(!Array.isArray(data.features))throw Error('Missing features');
     for(const f of data.features){
      if(!HYGeo.validParcel(f)){skipped++;continue}
@@ -1012,23 +1057,19 @@ function setupStudyArea(){
     q.resultOffset+=data.features.length;
     partial=HYGeo.incomplete(data)||data.features.length===500;
     if(!partial||!data.features.length)break;
-    await new Promise(resolve=>setTimeout(resolve,0));if(ac.signal.aborted)return;
+    await new Promise(resolve=>setTimeout(resolve,0));if(signal.aborted)throw Error('Cancelled');
    }
-   if(ac.signal.aborted)return;
-   if(rows.length){
-    msg.textContent='Checking mapped district and overlay geography…';
-    sources=await studyRegulatorySources(q.geometry,ac.signal);
-    if(ac.signal.aborted)return;
-    const audits=HYZoning.areaRegulatory(t,rows,sources);
-    rows.forEach((row,i)=>{row.regulatory=audits[i]});
-   }
-   display({rows,poly,partial,skipped,sources,captured:new Date().toISOString()});
-  }catch{
-   if(ac.signal.aborted)return;
-   draw();msg.textContent='Area lookup failed. Your boundary is preserved. Retry or draw a smaller area.';
-  }
- };
+   if(signal.aborted)throw Error('Cancelled');
 
+   return {rows,partial,skipped};
+ }
+ async function auditLots(t,rows,signal){
+  const [xmin,ymin,xmax,ymax]=t.bbox(t.featureCollection(rows.map(r=>r.f)));
+  const sources=await studyRegulatorySources(JSON.stringify({xmin,ymin,xmax,ymax,spatialReference:{wkid:4326}}),signal);
+  if(signal.aborted)throw Error('Cancelled');
+  const audits=HYZoning.areaRegulatory(t,rows.map(r=>({...r,hit:r.f})),sources);
+  rows.forEach((row,i)=>row.regulatory=audits[i]);return sources;
+ }
  function saveScenario(data){
    const {rows,poly,partial,skipped,sources,captured}=data;
    const settings={zone:draft.zone||[...data.plans.values()].find(d=>HYZoning.districtLimits(d,'','no'))||'R7A',overlay:draft.overlay||'',band:draft.band||'no'};
@@ -1039,111 +1080,71 @@ function setupStudyArea(){
    if(new Blob([payload]).size>32*1024*1024){fileStatus.textContent='Study too large to reopen. Reduce the boundary.';return}
    studyDownload('json',payload,'application/json');
  }
+ function frame(data){
+  const b=L.geoJSON(data.poly).getBounds();
+  const wide=map.getSize().x>800;
+  if(b.isValid())map.fitBounds(b,{paddingTopLeft:[45,85],paddingBottomRight:wide?[410,50]:[50,Math.round(map.getSize().y*.4)],maxZoom:19,animate:false});
+ }
  function display(data){
-   const {rows,poly,partial,skipped,sources,captured}=data;
-   studio?.destroy();studio=null;
-   bridge.current=rows.length?{...data,plans:data.plans||new Map()}:null;
-   if(bridge.current&&retainedScenario&&!data.studio){const ids=new Set(rows.filter(r=>!r.part).map(r=>String(r.id)));const scenario={...retainedScenario,ops:retainedScenario.ops.map(op=>op.kind==='lots'?{...op,ids:op.ids.filter(id=>ids.has(id))}:op).filter(op=>op.kind!=='lots'||op.ids.length)};HYDistrictStudio.restore(bridge.current,scenario,window.turf);retainedScenario=null}
-   launch.hidden=!rows.length;
-   panel.scrollTop=0;
-   const area=window.turf.area(poly);
-   results.replaceChildren();enableFiles(false);
-   controls('done');layer.clearLayers();
-   if(innerWidth>820&&!document.querySelector('dialog[open]')&&points.length>2){
-    map.fitBounds(L.latLngBounds(points),{maxZoom:19,paddingTopLeft:[65,100],paddingBottomRight:[430,60],animate:false});
+  studio?.destroy();studio=null;stop();layer.clearLayers();results.replaceChildren();enableFiles(false);
+  const {rows,poly}=data,t=window.turf;
+  if(!rows.length){draw();msg.textContent='No tax lots intersect this shape. Adjust the corners or clear the area.';return}
+  controls('done');bridge.current=data;launch.hidden=false;panel.scrollTop=0;
+  if(!data.studio){
+   const s=HYDistrictStudio.state(data);Object.assign(s,seed);
+   HYDistrictStudio.change(data,[{...seed,kind:'polygon',points:points.map(p=>[p.lng,p.lat])}]);
+  }
+  if(!document.querySelector('dialog[open]'))frame(data);
+  const host=document.createElement('div'),list=document.createElement('details');
+  list.className='plan-lots';results.append(host,list);
+  const sketch=L.layerGroup().addTo(layer),committed=L.layerGroup().addTo(layer);
+  let activeMode='',onClick,zoomWas,lastRows;
+  function handle(e){
+   if(panel.hidden||e.target.closest('.leaflet-control,.leaflet-marker-icon,.leaflet-popup'))return;
+   const q=map.mouseEventToLatLng(e);e.stopImmediatePropagation();e.preventDefault();if(activeMode==='draw')onClick?.([q.lng,q.lat]);
+  }
+  function inventory(){
+   if(lastRows===data.rows)return;lastRows=data.rows;
+   const n=lastRows.filter(r=>r.part).length;
+   msg.textContent=(t.area(data.poly)/4046.8564224).toFixed(2)+' acres drawn · '+lastRows.length+' lots · '+n+' cross edges';
+   list.replaceChildren();
+   const title=document.createElement('summary');title.textContent='Inspect mapped lots ('+lastRows.length+')';list.append(title);
+   for(const r of lastRows){
+    const p=r.f.properties,b=document.createElement('button');b.textContent=(p.Address||r.id)+' · '+(p.ZoneDist1||'Unknown')+' · '+fmt(r.inside/r.whole*100)+'% in study';
+    const note=document.createElement('small');note.textContent='BBL '+r.id+' · '+(p.UnitsRes??'Unknown')+' existing homes'+(r.regulatory?.reason?' · '+r.regulatory.reason:'');b.append(note);
+    b.onclick=()=>{hide();cancelParcelLookup();cancelSuggestions();inspect(r.f);focusFeatures([r.f])};list.append(b)
    }
-   const count=rows.filter(r=>r.part).length;
-   msg.textContent=(area/4046.8564224).toFixed(2)+' acres drawn · '+fmt(rows.length)+' tax lots';
-   function line(value,cls=''){const p=document.createElement('p');p.className=cls;p.textContent=value;results.append(p)}
-   if(partial||skipped)line('Incomplete results · '+skipped+' records skipped. Check a smaller area.','incomplete');
-   line((rows.length-count)+' fully inside (gray unless assigned) · '+count+' partial (amber)');
-   const zones=new Set();
-   const list=document.createElement('details'),title=document.createElement('summary');
-   title.textContent='Inspect lots ('+rows.length+')';list.append(title);
-   for(const r of rows){
-    const p=r.f.properties,color=r.part?'#b45309':'#00796b';
-    const codes=[p.ZoneDist1,p.ZoneDist2,p.ZoneDist3,p.ZoneDist4].filter(Boolean);
-    codes.forEach(z=>zones.add(z));
-    r.shape=L.geoJSON(r.hit,{...style,style:{...style,color,weight:1.5,fillOpacity:.36,dashArray:r.part?'4 3':null}}).addTo(layer);
-    const b=document.createElement('button');b.className=r.part?'partial':'full';
-    b.textContent=(p.Address||r.id)+' · '+(r.part?'Partial':'Full')+' · '+codes.join('/')+' · BBL '+r.id;
-    b.onclick=()=>{hide();cancelParcelLookup();cancelSuggestions();inspect(r.f);focusFeatures([r.f])};
-    if(r.regulatory){
-     const audit=document.createElement('small');audit.style.display='block';
-     const label={zoning:'District',commercial:'Overlay',special:'Special',mih:'MIH',height:'Limited height'};
-     audit.textContent=Object.entries(r.regulatory.layers).map(([key,v])=>label[key]+': '+(v?v.hits.length?v.hits.map(h=>h.code+' '+(100*h.fraction).toFixed(1)+'%').join(', '):'None':'Unavailable')).join(' · ')+(r.regulatory.reason?' · Review: '+r.regulatory.reason:'');
-     b.append(audit);
+  }
+  const adapter={surface:root,coord(e){const p=map.mouseEventToLatLng(e);return [p.lng,p.lat]},attach(fn){onClick=fn;root.addEventListener('click',handle,true)},
+   detach(){root.removeEventListener('click',handle,true);sketch.clearLayers();committed.clearLayers()},
+   mode(next){
+    if(!activeMode&&next){zoomWas=map.doubleClickZoom.enabled();map.doubleClickZoom.disable();map.closePopup()}
+    if(activeMode&&!next&&zoomWas)map.doubleClickZoom.enable();
+    activeMode=next;root.classList.toggle('ds-map-drawing',!!next);root.classList.toggle('ds-brushing',next==='paint');
+    if(next==='paint')map.dragging.disable();else map.dragging.enable();
+   },
+   draft(pts,move){
+    sketch.clearLayers();const ll=pts.map(([x,y])=>[y,x]);
+    if(ll.length>1)(ll.length>2?L.polygon:L.polyline)(ll,{...style,color:'#143e7c',weight:3,dashArray:'5 4',fillOpacity:.10}).addTo(sketch);
+    ll.forEach((p,i)=>{const m=L.marker(p,{draggable:true,icon:L.divIcon({className:'ds-corner',iconSize:[14,14]})}).addTo(sketch);m.on('dragend',()=>{const q=m.getLatLng();move(i,[q.lng,q.lat])})});
+   },
+   plans(data){
+    inventory();committed.clearLayers();
+    for(const f of data.rings)if(f.geometry.type==='Point'){const [x,y]=f.geometry.coordinates;L.circleMarker([y,x],{...style,radius:7,fillOpacity:1,fillColor:'#123f90',color:'white'}).addTo(committed)}
+    else L.geoJSON(f,{...style,style:{...style,color:'#2149b2',weight:2,dashArray:'6 4',fillOpacity:.05}}).addTo(committed);
+    const add=(f,paint)=>L.geoJSON(f,{...style,style:{...style,...paint}}).addTo(committed);
+    add(data.poly,{weight:2,color:'#193e58',dashArray:'6 5',fill:false});
+    for(const r of data.rows)if(!data.assigned.has(r.id))add(r.f,{color:'#305269',weight:1,fillOpacity:.04});
+    for(const r of data.sites){
+     const d=data.plans.get(r.id),ink=data.colors.get(d),o=data.overlays.has(r.id);
+     add(r.f,{weight:o?2.4:1.6,color:o?'#d81462':ink,fillColor:ink,fillOpacity:flags.landuse?.33:.56});
     }
-    list.append(b);
    }
-   L.polygon(points,{...style,color:'#174c85',weight:3,fill:false}).addTo(layer);
-   if(rows.length){
-    line(fmt(rows.reduce((n,r)=>n+r.inside,0)*10.76391)+' sf of tax lots inside boundary');
-    const inventory=HYZoning.areaInventory(rows);
-    const metric=(m,n)=>m.n?fmt(m.sum)+(m.n<n?' ('+m.n+'/'+n+' lots reporting)':''):'Unknown';
-    const existing=document.createElement('section');existing.id='area-inventory';
-    const head=document.createElement('strong');head.textContent='Existing conditions';existing.append(head);
-    const add=value=>{const p=document.createElement('p');p.textContent=value;existing.append(p)};
-    if(inventory.full.count)add('Fully contained lots · '+metric(inventory.full.units,inventory.full.count)+' residential units · '+metric(inventory.full.building,inventory.full.count)+' sf building area');
-    else add('No fully contained lots.');
-    if(inventory.partial.count)add('Boundary lots (whole-lot context only) · '+metric(inventory.partial.units,inventory.partial.count)+' residential units · '+metric(inventory.partial.building,inventory.partial.count)+' sf building area. These are not assigned to the study area.');
-    const detail=document.createElement('details'),label=document.createElement('summary');
-    label.textContent='Land use within boundary';detail.append(label);
-    const table=document.createElement('table');
-    table.innerHTML='<thead><tr><th>Reported use</th><th>Lots (partial)</th><th>Land sf</th></tr></thead>';
-    const body=table.createTBody();
-    for(const group of inventory.landUses){
-     const tr=body.insertRow();
-     for(const v of [LOT_USES[group.code]||'Unknown',group.count+' ('+group.partial+')',fmt(group.sf)])tr.insertCell().textContent=v;
-    }
-    const caveat=document.createElement('small');
-    caveat.textContent='Land area is measured inside the polygon using reported whole-lot land-use categories. It is not a building-use survey.';
-    detail.append(table,caveat);existing.append(detail);results.append(existing);
-    line('Reported zoning · '+([...zones].sort().join(', ')||'Unknown'));
-    const review=rows.filter(r=>r.regulatory?.reason).length;
-    line('Mapped geography review · '+(rows.length-review)+' of '+rows.length+' lots clear this limited spatial check'+(review?' · '+review+' require review':''),review?'incomplete':'');
-    line('Zoning, overlays, special districts, MIH and limited height checked against the clipped lot. Clearance is not legal verification.');
-    function files(records){
-     enableFiles(!!records);DOM('study-save').disabled=!bridge.current;DOM('study-save').onclick=()=>saveScenario(bridge.current);
-     if(!records)return;
-     DOM('study-csv').onclick=()=>studyDownload('csv',studyCSV(records),'text/csv;charset=utf-8');
-     DOM('study-geo').onclick=()=>{
-      const key=DOM('study-geometry').value;
-      const features=rows.map((r,i)=>window.turf.feature(r[key].geometry,{...records[i],geometry_basis:key==='hit'?'study_clip':'original_tax_lot'}));
-      studyDownload('geojson',JSON.stringify(window.turf.featureCollection(features)),'application/geo+json');
-     };
-     DOM('study-save').onclick=()=>saveScenario(bridge.current);
-    }
-    const container=document.createElement('div');results.prepend(container);
-    const data=bridge.current,t=window.turf,sketch=L.layerGroup().addTo(layer),committed=L.layerGroup().addTo(layer);
-    let activeMode='',onClick,zoomWas;
-    const handle=e=>{
-     if(!activeMode||panel.hidden||e.target.closest('.leaflet-control,.leaflet-marker-icon,.leaflet-popup')||e.target.closest('#area-panel'))return;
-     const q=map.mouseEventToLatLng(e);e.stopImmediatePropagation();e.preventDefault();onClick?.([q.lng,q.lat]);
-    };
-    let adapter={surface:root,coord(e){const p=map.mouseEventToLatLng(e);return [p.lng,p.lat]},attach(fn){onClick=fn;root.addEventListener('click',handle,true)},
-     detach(){root.removeEventListener('click',handle,true);sketch.clearLayers();committed.clearLayers()},
-     mode(next){if(!activeMode&&next){zoomWas=map.doubleClickZoom.enabled();map.doubleClickZoom.disable();map.closePopup()}if(activeMode&&!next&&zoomWas)map.doubleClickZoom.enable();activeMode=next;root.classList.toggle('ds-map-drawing',!!next)},
-     draft(points,move){sketch.clearLayers();const ll=points.map(([x,y])=>[y,x]);
-      if(ll.length>1)(ll.length>2?L.polygon:L.polyline)(ll,{...style,color:'#143e7c',weight:3,dashArray:'5 4',fillOpacity:.10}).addTo(sketch);
-      ll.forEach((p,i)=>{const m=L.marker(p,{draggable:true,icon:L.divIcon({className:'ds-corner',iconSize:[14,14]})}).addTo(sketch);m.on('dragend',()=>{const q=m.getLatLng();move(i,[q.lng,q.lat])})});
-     },
-     plans(data){committed.clearLayers();
-      for(const f of data.rings)if(f.geometry.type==='Point'){const [x,y]=f.geometry.coordinates;L.circleMarker([y,x],{...style,radius:7,fillOpacity:1,fillColor:'#123f90',color:'white'}).addTo(committed)}
-      else L.geoJSON(f,{...style,style:{...style,color:'#2149b2',weight:2,dashArray:'6 4',fillOpacity:.07}}).addTo(committed);
-      for(const r of data.rows){const d=data.plans.get(r.id);r.shape.setStyle({weight:data.overlays.has(r.id)?2.6:1.3,color:data.overlays.has(r.id)?'#e02174':r.part?'#b45309':d?data.colors.get(d):'#657785',fillColor:r.part?'#b45309':d?data.colors.get(d):'#8795a2',fillOpacity:d? .59:.22})}
-      for(const op of HYDistrictStudio.state(data).ops)if(op.kind==='polygon')L.polygon(op.points.map(([x,y])=>[y,x]),{...style,color:data.colors.get(op.zone)||'#505b6a',weight:2,dashArray:'5 4',fill:false}).addTo(committed);
-     }};
-    studio=HYDistrictStudio.mount({host:container,data,t,adapter,onSave:()=>saveScenario(data)});
-    const legacy=document.createElement('details');legacy.className='ds-legacy';const summary=document.createElement('summary');summary.textContent='Single-district capacity & soft sites';legacy.append(summary,areaScenario(rows,list,draft,partial||skipped,files));results.append(legacy,list);
-    DOM('study-save').disabled=false;DOM('study-save').onclick=()=>saveScenario(data);
-    // Keep scenario assignments intact even when the optional single-district analysis is opened.
-    bridge.refresh=()=>studio?.refresh();
-   }
+  };
+  studio=HYDistrictStudio.mount({host,data,t,adapter,onSave:()=>saveScenario(data)});
+  bridge.refresh=()=>studio?.refresh();
  }
 }
-
-// The draft is session-only and survives vertex edits of the same study.
 async function studyStreets(t,[w,s,e,n]){
  const bbox=JSON.stringify({xmin:w-.0025,ymin:s-.0025,xmax:e+.0025,ymax:n+.0025,spatialReference:{wkid:4326}});
  const url='https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/DCM_Street_Center_Line/FeatureServer/0/query';

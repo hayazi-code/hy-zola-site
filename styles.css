@@ -1063,3 +1063,53 @@
  #area-panel:has(.ds-studio) #area-tools button{min-height:30px;padding:3px 6px}
  #area-panel:has(.ds-studio) #area-results{margin-top:4px}
 }
+
+/* Studio 3: a shared 2D and 3D working palette */
+#area-panel,#study .az-panel.ds-3d-panel{font-family:Inter,system-ui,sans-serif;border:1px solid #cedce3;border-radius:14px;box-shadow:0 6px 28px #102d4724;background:#fff;scrollbar-width:thin;scrollbar-color:#c5d1d9 transparent;overscroll-behavior:contain}
+#area-panel header,#study .az-panel .az-row:first-child{font-weight:700;color:#13334d;letter-spacing:-.25px}
+#area-panel #area-message{font-size:12px;line-height:1.42;margin:7px 0;color:#486277}
+#area-panel #area-tools button,#area-panel #study-open,#study .az-row button{font-size:12px;min-height:30px}
+#area-panel #area-finish{flex:1.6}
+#area-panel #area3-launch{background:#0b625e;color:#fff}
+#area-panel:has(.ds-studio) #area-tools{width:33%;display:inline-flex}
+#area-panel:has(.ds-studio) #area3-launch{width:65%;min-height:30px;float:right;margin:0;padding:4px 6px}
+#area-panel #area-results{clear:both}
+#area-panel #area-results .ds-studio,#study .az-panel .ds-studio{border:0;border-radius:0;padding:0;box-shadow:none}
+.ds-head{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;background:#102f46;color:white;border-radius:10px;padding:10px 2px;margin:7px 0 6px;font-variant-numeric:tabular-nums;text-align:center}
+.ds-kpi{display:flex;flex-direction:column;gap:2px;border-left:1px solid #ffffff38;min-width:0}
+.ds-kpi:first-child{border:0}
+.ds-kpi b{font-size:clamp(16px,1.4vw,21px);line-height:1.12;letter-spacing:-.6px;color:white}
+.ds-kpi:first-child b{color:#80f2ce}
+.ds-kpi span{color:#dfeef5;font-size:10.5px;line-height:1.25;font-weight:550}
+#area-panel .ds-title label,#study .az-panel .ds-title label{display:flex;align-items:center;gap:4px;font-size:11px;color:#436178;margin:0}
+:is(#study .az-panel,#area-panel #area-results) .ds-title input.ds-unit{width:66px;height:25px;min-height:0;padding:2px 5px;border-radius:5px;border:1px solid #bdcedb;color:#1f415c;font:600 12px system-ui;margin:0}
+:is(#study .az-panel,#area-panel #area-results) .ds-studio .ds-tools button,#area-panel .ds-start button,#area-layers button,#study .az-panel .ds-start button{font:650 12px system-ui;border:1px solid #bfcfd9;border-radius:6px;background:#f5f8fa;color:#284763;padding:6px 7px;cursor:pointer}
+:is(#area-panel,#study .az-panel) .ds-start button[aria-pressed=true],#area-layers button[aria-pressed=true]{color:#fff;background:#0b625e;border-color:#0b625e}
+#study .az-panel .ds-start label,#area-panel .ds-start label{display:block;color:#50667a;font-size:12px;min-width:0;font-weight:600}
+#study .az-panel .ds-start select,#area-panel .ds-start select{display:block;font:600 13px system-ui;width:100%;height:35px;min-height:30px;padding:4px;border:1px solid #b7cbd8;color:#1d3850;background:white;border-radius:6px;margin:4px 0}
+.ds-start small{display:block;color:#526a7a;line-height:1.45;font-size:12px;padding:4px 0}
+#area-layers{position:absolute;left:63px;top:65px;display:flex;gap:4px;background:#fff;border:1px solid #d2dce5;box-shadow:0 2px 6px #102f461e;border-radius:8px;padding:4px;z-index:720}
+#area-layers[hidden],#study .az-panel [hidden]{display:none!important}
+.ds-studio .ds-ops .ds-legend{margin:5px 0}
+.ds-studio .ds-ops details{margin:4px 0}
+.ds-studio .ds-summary{font-size:11.5px;line-height:1.45;color:#314d63;padding:7px 9px;margin:5px 0}
+#area-panel .plan-lots summary{font:600 12px system-ui;cursor:pointer;margin:9px 0}
+#area-panel .plan-lots small{display:block;font-size:11px;font-weight:450}
+#map.ds-brushing,#map.ds-brushing *:not(button){cursor:cell!important}
+#map:not(.area-drawing):not(.ds-map-drawing) .leaflet-interactive{cursor:grab}
+#map.leaflet-drag-target{cursor:grabbing}
+.plan-maplabel{pointer-events:none!important;color:#583453;background:#fffc;border:1px solid #613d6c40;border-radius:4px;padding:2px 5px;font:700 11px system-ui}
+#study .az-panel #az-report{background:#f0f5f7;color:#26485a}
+#study[data-mode=neighborhood] .s-camera button{min-height:34px;font-size:12px;padding:6px 9px}
+#study .ds-land-key{top:64px}
+#study .az-panel #az-errors summary{color:#9a5420}
+#study .az-panel .ds-method p{cursor:auto}
+#area-panel .ds-studio .ds-history button,#study .ds-studio .ds-history button{min-height:25px!important}
+@media(min-width:821px){
+ #area-panel:has(.ds-studio),#study .az-panel.ds-3d-panel{width:358px;box-sizing:border-box;padding:10px 12px;right:12px;top:60px;max-height:calc(100% - 72px)}
+ #study .az-panel.ds-3d-panel{right:51px;top:10px;max-height:calc(100% - 20px)}
+ #area-panel:has(.ds-studio) #study-files{top:10px}
+ #area-panel:has(.ds-studio) #area-message{margin:0 0 5px}
+}
+@media(max-width:1100px){#study .s-camera{max-width:calc(100% - 430px)}#study .ds-land-key{top:105px}}
+@media(max-width:820px){#study .s-camera{max-width:calc(100% - 70px)}#area-layers{top:76px;left:56px}#study .ds-land-key{max-height:26%}}

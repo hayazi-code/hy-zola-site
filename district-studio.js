@@ -7,7 +7,7 @@ const lowFAR=Object.fromEntries([['R1-1 R1-2 R1-2A R2 R2A R3-1 R3-2 R3A R3X',.75
 const mapOnly='R10H C5-2.5 C5-3.5 C5-P C6-1G C6-2G C6-2M C6-4.5 C6-4M C6-5.5 C6-6.5 C6-7.5 C6-7T M1-1A M1-1D M1-2A M1-2D M1-3A M1-3D M1-4A M1-4D M1-5A M1-5B M1-5D M1-5M M1-6A M1-6D M1-6M M1-7A M1-8A M1-9A M2-1A M2-2A M2-3A M2-4A M3-1A M3-2A'.split(' ');
 const districts=[...new Set([...Object.keys(lowFAR),...mapOnly,...Object.keys(HYZoning.standardFAR),...HYZoning.districts,...Object.keys(HYZoning.manufacturingFAR)])].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
 const validZone=d=>d===''||districts.includes(d);
-const palette=['#7251d4','#098b9d','#d46c32','#326bd2','#bb447c','#72982d','#a66a32','#344d9b'];
+const palette=['#007f82','#7356c7','#d96836','#2865b6','#b63677','#668c23','#a66a32','#344d9b'];
 const fmt=n=>Number.isFinite(n)?Math.round(n).toLocaleString('en-US'):'—';
 const copy=v=>JSON.parse(JSON.stringify(v));
 const fc=features=>({type:'FeatureCollection',features});
@@ -20,33 +20,123 @@ function polygon(t,points){
 }
 function validate(data,raw,t){
  if(!raw||!Array.isArray(raw.ops)||raw.ops.length>1000||!validZone(raw.zone))throw Error('Invalid district scenario');
- const ids=new Set(data.rows.filter(r=>!r.part).map(r=>String(r.id)));
+ const ids=new Set(data.rows.filter(r=>raw.method||!r.part).map(r=>String(r.id)));
  const ops=raw.ops.map(op=>{
-  const overlay=op.overlay??'';if(!overlayOK(op.zone,overlay)||!validZone(op.zone))throw Error('Invalid district');
-  if(op.kind==='polygon'){polygon(t,op.points);return {kind:'polygon',zone:op.zone,overlay,points:copy(op.points)}}
+  const method=op.method;if(method&&!['exact','snap','inside'].includes(method))throw Error('Invalid selection');const overlay=op.overlay??'';if(!overlayOK(op.zone,overlay)||!validZone(op.zone))throw Error('Invalid district');
+  if(op.kind==='polygon'){polygon(t,op.points);return {kind:'polygon',zone:op.zone,overlay,method,points:copy(op.points)}}
   if(op.kind!=='lots'||!Array.isArray(op.ids)||op.ids.length>5000||op.ids.some(id=>typeof id!=='string'||!ids.has(id)))throw Error('Invalid lot selection');
-  return {kind:'lots',zone:op.zone,overlay,ids:[...new Set(op.ids)]};
+  return {kind:'lots',zone:op.zone,overlay,method,ids:[...new Set(op.ids)]};
  });
  return {...settings(raw),ops,zone:raw.zone,undo:[],redo:[]};
 }
 function derive(data,t){
- const s=state(data),plans=new Map(),hits=[],whole=data.rows.filter(r=>!r.part);
- // A representative point guaranteed to be on the lot, not a bounding box proxy.
- // Later strokes override earlier ones. Partial study lots are never assigned.
- for(const r of whole)r.studioPoint??=t.pointOnFeature(r.f);
- const byId=new Map(whole.map(r=>[String(r.id),r]));
- data.overlays=new Map();data.index=byId;for(const op of s.ops){
-  let rows;
-  if(op.kind==='polygon'){
-   const p=polygon(t,op.points),b=t.bbox(p);
-   rows=whole.filter(r=>{const [x,y]=r.studioPoint.geometry.coordinates;return x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&t.booleanPointInPolygon(r.studioPoint,p)});
-  }else rows=op.ids.map(id=>byId.get(id)).filter(Boolean);
-  hits.push(rows.length);
-  for(const r of rows){if(op.overlay)data.overlays.set(r.id,op.overlay);else data.overlays.delete(r.id);if(op.zone)plans.set(r.id,op.zone);else plans.delete(r.id)}
+ const s=state(data),plans=data.plans=new Map(),overlays=data.overlays=new Map(),hits=[],sites=data.sites=[],parts=new Map();
+ const byId=new Map(data.rows.map(r=>[String(r.id),r]));
+ data.index=byId;data.errors=0;
+ for(const r of data.rows){
+  r.studioPoint??=t.pointOnFeature(r.f);r.box??=t.bbox(r.f);
  }
- data.plans=plans;applyTransit(data,t,whole);data.colors??=new Map();
+ const safePiece=(p)=>p&&t.area(p)>.01;
+ for(const [i,op] of s.ops.entries()){
+  let count=0;
+  const p=op.kind==='polygon'?polygon(t,op.points):null,b=p?t.bbox(p):null;
+  const candidates=p?data.rows:op.ids.map(x=>byId.get(x)).filter(Boolean);
+  for(const r of candidates){
+   const a=r.box;
+   if(b&&(a[0]>=b[2]||a[2]<=b[0]||a[1]>=b[3]||a[3]<=b[1]))continue;
+   try{
+    let hit=r.f;
+    if(p){
+     if(!op.method){
+      if(r.part||!t.booleanPointInPolygon(r.studioPoint,p))continue;
+     }else{
+      opMemo.get(op)||opMemo.set(op,new WeakMap());
+      const memo=opMemo.get(op);
+      if(!memo.has(r))memo.set(r,t.intersect(fc([p,r.f])));
+      hit=memo.get(r);
+      if(!safePiece(hit))continue;
+      if(op.method==='inside'&&t.area(hit)<r.whole-.01)continue;
+     }
+    }else if(op.method==='exact')hit=r.hit;
+    if(op.method==='exact'&&t.area(hit)<r.whole-.01){
+     const old=[];
+     for(const prev of parts.get(r)||[]){
+      const rest=t.difference(fc([prev.hit,hit]));
+      if(safePiece(rest))old.push({...prev,hit:rest});
+     }
+     if(op.zone)old.push({op,i,hit});parts.set(r,old);
+    }else parts.set(r,op.zone?[{op,i,hit:r.f}]:[]);
+    count++;
+   }catch{data.errors++}
+  }
+  hits.push(count);
+ }
+ const whole=[];
+ for(const r of data.rows){
+  const entries=parts.get(r)||[];
+  if(!entries.length){if(!r.part)whole.push(r);continue}
+  let full=false;
+  for(const {op,i,hit} of entries){
+   const frac=Math.min(1,t.area(hit)/r.whole),split=t.area(hit)<r.whole-.01;
+   const id=split?r.id+'@'+i:r.id;
+   const size=(r.f.properties.LotArea||r.whole*10.763910417)*frac;
+   const site=split?{...r,id,source:r.id,split:true,frac,part:false,hit,inside:t.area(hit),whole:t.area(hit),f:t.feature(hit.geometry,{...r.f.properties,LotArea:size})}:{...r,source:r.id,part:false,hit:r.f,inside:r.whole,frac:1};
+   if(!split){whole.push(r);full=true}
+   sites.push(site);plans.set(id,op.zone);if(op.overlay)overlays.set(id,op.overlay);
+  }
+ }
+ applyTransit(data,t,whole);
+ const assigned=new Set(sites.map(r=>r.id));
+ for(const r of whole)if(plans.has(r.id)&&!assigned.has(r.id))sites.push({...r,source:r.id,part:false,hit:r.f,inside:r.whole,frac:1});
+ data.colors??=new Map();
  for(const d of plans.values())if(!data.colors.has(d))data.colors.set(d,palette[data.colors.size%palette.length]);
+ data.assigned=new Set(sites.map(r=>r.source));
  return hits;
+}
+const opMemo=new WeakMap();
+function jobs(data,t){
+ const s=state(data),out=[],groups=new Map();
+ for(const r of data.sites){
+  const d=data.plans.get(r.id),o=data.overlays.get(r.id)||'';
+  if(!s.merge||r.split){out.push({r,d,o,members:[r]});continue}
+  const k=[String(r.source).slice(0,6),d,o].join('/');
+  if(!groups.has(k))groups.set(k,[]);
+  groups.get(k).push(r);
+ }
+ for(const group of groups.values()){
+  const first=group[0],d=data.plans.get(first.id),o=data.overlays.get(first.id)||'';
+  const solo=r=>out.push({r,d,o,members:[r]});
+  if(group.length===1){solo(first);continue}
+  const pending=[];
+  try{
+   const merged=t.flatten(t.union(fc(group.map(r=>r.f))));
+   const taken=new Set();
+   for(const f of merged.features){
+    const members=group.filter(r=>!taken.has(r)&&t.booleanPointInPolygon(r.studioPoint,f));
+    if(!members.length)continue;
+    members.forEach(r=>taken.add(r));
+    if(members.length===1){pending.push({r:members[0],d,o,members});continue}
+    const sum=members.reduce((v,r)=>v+(r.f.properties.LotArea||r.whole*10.76391),0);
+    const reason=members.find(r=>r.regulatory?.reason)?.regulatory.reason|| (members.some(r=>!r.regulatory||r.f.properties.SPDist1||r.f.properties.SPDist2||r.f.properties.ZoneDist2||r.f.properties.SplitZone==='Y'||!(r.f.properties.LotArea>0))?'Check assemblage members':'');
+    const r={id:members.map(x=>x.id).join('+'),f:t.feature(f.geometry,{...first.f.properties,LotArea:sum}),regulatory:{reason},whole:t.area(f)};
+    pending.push({r,d,o,members});
+   }
+   if(taken.size!==group.length)throw Error();
+   out.push(...pending);
+  }catch{group.forEach(solo)}
+ }
+ return out;
+}
+function estimate(data){
+ const s=state(data),rows=records(data),ids=new Set(),measured=rows.filter(r=>r.standard_residential_far!==null);
+ let existing=0,unknown=0;
+ for(const r of data.sites){
+  if(ids.has(r.source))continue;ids.add(r.source);
+  if(r.split||!Number.isFinite(r.f.properties.UnitsRes))unknown++;else existing+=r.f.properties.UnitsRes;
+ }
+ const sf=measured.reduce((n,r)=>n+r.residential_zfa_sf,0);
+ const units=measured.length?Math.floor(sf/s.unit):null;
+ return {rows,sf,units,delta:unknown||measured.length!==rows.length||units===null?null:units-existing,unknown:rows.length-measured.length};
 }
 function snapshot(data){const s=state(data);return {...settings(s),ops:copy(s.ops),zone:s.zone}}
 function restore(data,raw,t){data.studio=validate(data,raw,t);derive(data,t);return data}
@@ -58,15 +148,15 @@ const forms={standard:'Full footprint',slim:'Slender',podium:'Stepped',low:'Lowe
 const targets=['R6A','R7A','R7X','R8A','R9A','R10'];
 const supports=d=>Object.hasOwn(HYZoning.standardFAR,d)||Object.hasOwn(lowFAR,d);
 const overlayOK=(d,o)=>!o||supports(d)&&/^C[12]-[1-5]$/.test(o);
-function defaults(){return {form:'standard',overlay:'',strict:true,tod:false,radius:.25,target:'R8A',stations:[]}}
+function defaults(){return {method:'snap',merge:false,unit:1000,concept:false,form:'standard',overlay:'',strict:true,tod:false,radius:.25,target:'R8A',stations:[]}}
 function settings(raw){
  const a={...defaults(),...raw};
- if(!Object.hasOwn(forms,a.form)||typeof a.strict!=='boolean'||typeof a.tod!=='boolean'||![.25,.5,.75].includes(a.radius)||!targets.includes(a.target)||!overlayOK(a.zone,a.overlay)||!Array.isArray(a.stations)||a.stations.length>600)throw Error('Invalid settings');
+ if(!['snap','exact','inside'].includes(a.method)||typeof a.merge!=='boolean'||typeof a.concept!=='boolean'||!Number.isFinite(a.unit)||a.unit<200||a.unit>5000||!Object.hasOwn(forms,a.form)||typeof a.strict!=='boolean'||typeof a.tod!=='boolean'||![.25,.5,.75].includes(a.radius)||!targets.includes(a.target)||!overlayOK(a.zone,a.overlay)||!Array.isArray(a.stations)||a.stations.length>600)throw Error('Invalid settings');
  const stations=a.stations.map(v=>{
   if(!Array.isArray(v)||v.length!==3||!Number.isFinite(v[0])||!Number.isFinite(v[1])||v[0]<-74.4||v[0]>-73.6||v[1]<40.45||v[1]>40.95||typeof v[2]!=='string'||v[2].length>120)throw Error('Invalid station');
   return v.slice()
  });
- return {form:a.form,overlay:a.overlay,strict:a.strict,tod:a.tod,radius:a.radius,target:a.target,stations};
+ return {method:a.method,merge:a.merge,unit:a.unit,concept:a.concept,form:a.form,overlay:a.overlay,strict:a.strict,tod:a.tod,radius:a.radius,target:a.target,stations};
 }
 async function fetchStops(t,data,signal){
  const [w,s,e,n]=t.bbox(data.poly);
@@ -115,7 +205,7 @@ function applyTransit(data,t,whole){
 }
 function records(data){
  const out=[],s=state(data);
- for(const r of data.rows){
+ for(const r of data.sites){
   const d=data.plans.get(r.id);if(!d)continue;
   const p=r.f.properties,o=data.overlays.get(r.id)||'',l=HYZoning.districtLimits(d,o,'no');
   const v=l?HYZoning.areaCapacity([r],d,o,'no').lots[0]:null;
@@ -127,9 +217,9 @@ function records(data){
   const baseLow=r.regulatory&&!r.regulatory.reason&&v?.reason==='Unsupported mapped district'&&!HYZoning.overlayCodes(p).length?lowFAR[p.ZoneDist1]:null;
   const base=baseLow??(r.regulatory&&v?.change.residential!=null?v.base.residential:null);
   const meta=data.transit.get(r.id),audit=data.audit?.get(r.id);
-  const flags=[data.partial||data.skipped?'Incomplete inventory':'',!r.regulatory?'Geography unchecked':r.regulatory.reason,low?'Standard FAR only':!l?'Map only':baseLow!=null?'Low-density baseline FAR only':v?.reason,conditional?'MIH mapping required':'',o?'Full-lot overlay assumed. Check use and depth':'',!(p.LotArea>0)?'Measured area':'',meta?.boost?'Hypothetical TOD':''].filter(Boolean);
+  const flags=[r.split?'Exact portion only. Verify split-lot rules':'',audit?.site?'Hypothetical assemblage. Gross sf prorated by area':'',data.partial||data.skipped?'Incomplete inventory':'',!r.regulatory?'Geography unchecked':r.regulatory.reason,low?'Standard FAR only':!l?'Map only':baseLow!=null?'Low-density baseline FAR only':v?.reason,conditional?'MIH mapping required':'',o?'Full-lot overlay assumed. Check use and depth':'',!(p.LotArea>0)?'Measured area':'',meta?.boost?'Hypothetical TOD':''].filter(Boolean);
   const sf=n=>n==null?null:n*size;
-  out.push({bbl:String(r.id),mapped_district:p.ZoneDist1||'',mapped_overlay:HYZoning.overlayCodes(p).join('/'),proposed_district:d,proposed_overlay:o,lot_sf:size,standard_residential_far:res,standard_commercial_far:com,industrial_far:l?.industrial??null,community_facility_far:cf,residential_zfa_sf:sf(res),commercial_zfa_sf:sf(com),industrial_zfa_sf:sf(l?l.industrial??0:null),facility_zfa_sf:sf(cf),mapped_residential_zfa_sf:sf(base),delta_residential_zfa_sf:base!=null&&res!=null?sf(res-base):null,existing_building_sf:p.BldgArea??null,existing_units:p.UnitsRes??null,review:[...new Set(flags)].join(' | '),tod:!!meta?.boost,prior_zone:meta?.prior||'',station:meta?.name||'',distance_miles:meta?.distance??null,radius_miles:s.tod?s.radius:null,form:forms[s.form],fit:audit?.status||'Not evaluated',gross_sf:audit?.sf??null,roof_ft:audit?.roof??null,wall_ft:audit?.wall??null,street_ft:audit?.width??null,setback_ft:audit?.step??null,base_max_ft:l?.residential&&!l.low?l.standard[0]:null,roof_max_ft:l?.residential&&!l.low?l.standard[1]:null});
+  out.push({bbl:String(r.source),piece:r.id,lot_fraction:r.frac,assumed_sf_per_unit:s.unit,capacity_unit_equivalents:res==null?null:sf(res)/s.unit,modeled_unit_equivalents:audit?.sf==null?null:audit.sf/s.unit,assembly:audit?.site||'',mapped_district:p.ZoneDist1||'',mapped_overlay:HYZoning.overlayCodes(p).join('/'),proposed_district:d,proposed_overlay:o,lot_sf:size,standard_residential_far:res,standard_commercial_far:com,industrial_far:l?.industrial??null,community_facility_far:cf,residential_zfa_sf:sf(res),commercial_zfa_sf:sf(com),industrial_zfa_sf:sf(l?l.industrial??0:null),facility_zfa_sf:sf(cf),mapped_residential_zfa_sf:sf(base),delta_residential_zfa_sf:base!=null&&res!=null?sf(res-base):null,existing_building_sf:r.split?null:p.BldgArea??null,existing_units:r.split?null:p.UnitsRes??null,review:[...new Set(flags)].join(' | '),tod:!!meta?.boost,prior_zone:meta?.prior||'',station:meta?.name||'',distance_miles:meta?.distance??null,radius_miles:s.tod?s.radius:null,form:forms[s.form],fit:audit?.status||'Not evaluated',gross_sf:audit?.sf??null,roof_ft:audit?.roof??null,wall_ft:audit?.wall??null,street_ft:audit?.width??null,setback_ft:audit?.step??null,base_max_ft:l?.residential&&!l.low?l.standard[0]:null,roof_max_ft:l?.residential&&!l.low?l.standard[1]:null});
  }
  return out;
 }
@@ -137,6 +227,7 @@ function fitSite(t,r,d,o,s,streets){
  const l=HYZoning.districtLimits(d,o,'no'),p=r.f.properties;
  const fail=status=>({status,mass:[]});
  if(!l||l.low||!l.residential||l.mihMappingRequired)return fail('Residential bulk unsupported or conditional');
+ if(r.split)return fail('Exact lot portion · check split regulations');
  if(s.strict&&(!r.regulatory||r.regulatory.reason||p.SPDist1||p.SPDist2||p.ZoneDist2||p.SplitZone==='Y'||!(p.LotArea>0)))return fail(r.regulatory?.reason||'Verify mapped conditions or lot area');
  const size=p.LotArea>0?p.LotArea:r.whole*10.763910417;
  const mass=HYZoning.frontageSite(t,r.f,l,size,streets,s.form);
@@ -146,49 +237,69 @@ function fitSite(t,r,d,o,s,streets){
  if(a.wall<l.minBase)return fail('Below minimum base height');
  return {status:'Conceptual residential fit',mass,sf,roof:a.roof,wall:a.wall,width:a.width,step:a.step};
 }
-function mount({host,data,t,adapter,onChange,onSave,onOpen,onClose}){
- const s=state(data);
- const root=document.createElement('section');root.className='ds-studio';
- root.innerHTML=` <div class="ds-title"><strong>District studio</strong><span class="ds-count"></span></div>
+function toolOptions(box,seed){
+ const zone=box.querySelector('.ds-zone'),overlay=box.querySelector('.ds-overlay');
+ for(const [title,start] of [['Residential','R'],['Commercial','C'],['Manufacturing','M']]){
+  const g=document.createElement('optgroup');g.label=title;
+  for(const d of districts.filter(d=>d.startsWith(start)))g.append(new Option(d+(lowFAR[d]?' · FAR only':mapOnly.includes(d)?' · map only':''),d));
+  zone.append(g);
+ }
+ for(const c of ['C1','C2'])for(let i=1;i<=5;i++)overlay.add(new Option(c+'-'+i,c+'-'+i));
+ zone.value=seed.zone;overlay.value=seed.overlay||'';
+}
+const choices=`<div class="ds-pair"><label>District<select class="ds-zone"></select></label><label>Commercial overlay<select class="ds-overlay"><option value="">None</option></select></label></div>`;
+const methodSelect=`<select class="ds-methodSel" aria-label="Boundary selection"><option value="snap">Snap to lots</option><option value="exact">Exact boundary</option><option value="inside">Fully inside</option></select>`;
+function starter(box,seed,onPan){
+ box.innerHTML=`<div class="ds-row"><button data-tool="draw">✎ Draw</button><button data-tool="pan">✥ Pan</button></div>`+choices+methodSelect+'<small class="ds-guidance"></small>';
+ toolOptions(box,seed);
+ const $=sel=>box.querySelector(sel),z=$('.ds-zone'),o=$('.ds-overlay'),method=$('.ds-methodSel');
+ function setPan(v){onPan(v);$('[data-tool=draw]').setAttribute('aria-pressed',String(!v));$('[data-tool=pan]').setAttribute('aria-pressed',String(v))}
+ function update(){
+  o.disabled=!supports(z.value);if(o.disabled)o.value='';
+  Object.assign(seed,{zone:z.value,overlay:o.value,method:method.value});
+  $('.ds-guidance').textContent=({snap:'Includes each lot touched. Drag to pan or use Pan.',exact:'Counts the area inside your line. Split lots require review.',inside:'Only lots entirely inside the drawing qualify.'})[method.value];
+ }
+ function sync(){z.value=seed.zone;o.value=seed.overlay;method.value=seed.method;update();setPan(false)}
+ z.onchange=o.onchange=method.onchange=update;
+ $('[data-tool=draw]').onclick=()=>setPan(false);$('[data-tool=pan]').onclick=()=>setPan(true);
+ sync();return {sync,setPan};
+}
+function mount({host,data,t,adapter,onChange,onSave}){
+ const s=state(data),root=document.createElement('section');root.className='ds-studio';
+ root.innerHTML=`
+ <div class="ds-head"><div class="ds-kpi"><b>—</b><span>Potential homes</span></div><div class="ds-kpi"><b>—</b><span>Net vs existing</span></div><div class="ds-kpi"><b>—</b><span>3D estimate</span></div></div>
+ <div class="ds-title"><span class="ds-count"></span><label><input class="ds-unit" type="number" min="200" max="5000" step="25"> sf / unit</label></div>
+ <div class="ds-row ds-tools"><button data-action="draw" title="Draw or resume a polygon (D)">✎ Draw</button><button data-action="paint" title="Drag over lots (B)">Brush</button><button data-action="pan" title="Pan (H) or hold Space">✥ Pan</button></div>
+ <div class="ds-edit" hidden><span class="ds-draft-status"></span><div class="ds-row"><button data-action="vertex">Undo point</button><button class="ds-primary" data-action="finish">Finish</button><button data-action="cancel">Discard</button></div></div>
  <div class="ds-row ds-history"><button data-action="undo">↶ Undo</button><button data-action="redo">↷ Redo</button><button data-action="reset">Clear plan</button></div>
- <div class="ds-swatches"></div>
- <div class="ds-pair"><label>Base district<select class="ds-zone" aria-label="Proposed district"></select></label><label>Commercial overlay<select class="ds-overlay"><option value="">None</option></select></label></div>
+ <div class="ds-swatches"></div>`+choices+`
  <button class="ds-token" draggable="true"></button><div class="ds-rule"></div>
- <div class="ds-row"><button class="ds-primary" data-action="draw">Draw district</button><button data-action="paint">Paint lots</button><button data-action="all">Fill study</button></div>
- <div class="ds-edit" hidden><span class="ds-draft-status"></span><div class="ds-row"><button data-action="vertex">Undo corner</button><button class="ds-primary" data-action="finish">Finish</button><button data-action="cancel">Discard</button></div></div>
- <div role="status" class="ds-message"></div>
- <div class="ds-pair"><label>Massing<select class="ds-form"></select></label><label>Drop onto<select class="ds-scope"><option value="lot">One lot</option><option value="block">Tax block</option><option value="zone">Same district</option></select></label></div>
- <label class="ds-check"><input type="checkbox" class="ds-strict"> Hide fits with mapped conflicts</label>
- <label class="ds-check"><input type="checkbox" class="ds-tod"> TOD · test higher subway density</label>
+ <div class="ds-pair"><label>Draw selection`+methodSelect+`</label><label>Brush &amp; drop<select class="ds-scope"><option value="lot">One lot</option><option value="block">Tax block</option><option value="zone">Same district</option></select></label></div>
+ <div class="ds-row"><button data-action="last">Replace last</button><button data-action="all">Fill study</button></div>
+ <div class="ds-message" role="status"></div><div class="ds-ops"></div>
+ <div class="ds-pair"><label>Massing<select class="ds-form"></select></label><label>Build as<select class="ds-merge"><option value="no">Individual lots</option><option value="yes">Assemblage</option></select></label></div>
+ <label class="ds-check"><input type="checkbox" class="ds-tod"> TOD · test subway density</label>
  <div class="ds-transit" hidden><div class="ds-pair"><label>Station radius<select class="ds-radius"><option value="0.25">¼ mile</option><option value="0.5">½ mile</option><option value="0.75">¾ mile</option></select></label><label>Raise to<select class="ds-target"></select></label></div><small class="ds-todstatus"></small></div>
- <div class="ds-ops"></div>
+ <label class="ds-check"><input type="checkbox" class="ds-concept"> Show unverified sketches in amber</label>
  <div class="ds-summary"></div>
  <div class="ds-row ds-exports"><button data-action="save">Save study</button><button data-action="csv">CSV</button><button data-action="geo">GeoJSON</button></div>
- <details class="ds-group"><summary>Apply to mapped district</summary><div class="ds-row"><select class="ds-source" aria-label="Mapped district"></select><button data-action="group">Apply group</button></div></details>
- <details class="ds-method"><summary>Model assumptions &amp; zoning sources</summary>
- <p>Each shape selects whole tax lots by a point on the parcel. Later actions win. Edge lots are excluded. Dropping on a tax block or district affects only whole lots inside this study. Same district uses the current assignment or PLUTO district.</p>
- <p>Standard residential FAR and heights, no wide-street increase or bonus. Matched centerlines estimate street widths, setbacks and yards. Full footprint uses available coverage, slender caps coverage at 48%, stepped narrows upper floors and lower rise targets 70% of maximum height. Whole 10 ft floors only. Gross plates approximate ZFA. Verify zoning-lot boundaries, frontage, special rules, transitions, affordability and eligibility.</p>
- <p>C1/C2 overlays replace commercial designations across assigned lots. Commercial capacity is a separate alternative. The residential model assumes no retail floors. Commercial and industrial bulk are excluded. Pink edges indicate proposed overlays.</p>
- <p>TOD is a hypothetical rezoning, independent of mapped transit zones. Straight-line distance to the nearest subway point targets lower-FAR residence districts only. Excludes known split zoning and reported transport, institutional and open space uses. Switch off to restore your plan.</p>
- <a href="https://zr.planning.nyc.gov/article-ii/chapter-3/23-22" target="_blank" rel="noopener">FAR §23-22</a> · <a href="https://zr.planning.nyc.gov/article-ii/chapter-3/23-432" target="_blank" rel="noopener">Height §23-432</a> · <a href="https://zr.planning.nyc.gov/article-iii/chapter-3/33-121" target="_blank" rel="noopener">Overlays §33-121</a></details>
-`;
+ <details class="ds-method"><summary>Assumptions &amp; zoning sources</summary>
+ <p>Potential homes divide known standard residential floor area by the selected sf/unit. Net subtracts reported existing homes on those lots, where comparable. The 3D estimate divides fitted gross residential plates by the same assumption. Rounded down across the study. Full redevelopment, no retail deduction, no affordability bonus, no wide-street increase. These are scenarios, not forecasts or legal dwelling-unit limits.</p>
+ <p>Snap takes any intersected lot over 0.01 m². Exact counts only drawn portions, weighted by reported lot area. Overlaps go to the last action. Unassigned remainders are excluded. Verify §§77-11 and 77-22 and zoning-lot boundaries. Brush and drop always assign full lots in the study. Assemblage groups contiguous full lots on a block sharing district and overlay. No ownership or merger rights assumed.</p>
+ <p>10 ft floors. Street matching estimates frontage, yard and setback. Amber sketches use approximate inset plates without validating street walls, yards or frontage. C1/C2 commercial capacity is separate. TOD is hypothetical and uses straight-line distance from subway points to representative lot points. Known split lots, transport, public institutions and open space are excluded from TOD.</p>
+ <a href="https://zr.planning.nyc.gov/article-ii/chapter-3/23-22" target="_blank" rel="noopener">FAR §23-22</a> · <a href="https://zr.planning.nyc.gov/article-ii/chapter-3/23-432" target="_blank" rel="noopener">Height §23-432</a> · <a href="https://zr.planning.nyc.gov/article-iii/chapter-3/33-121" target="_blank" rel="noopener">Overlays §33-121</a> · <a href="https://zr.planning.nyc.gov/article-vii/chapter-7/77-22" target="_blank" rel="noopener">Split lots §77-22</a></details>`;
  host.append(root);
- const $=s=>root.querySelector(s),btn=a=>$('[data-action="'+a+'"]'),zone=$('.ds-zone');
- for(const [title,items] of [['Residential',districts.filter(d=>d.startsWith('R'))],['Commercial',districts.filter(d=>d.startsWith('C'))],['Manufacturing',districts.filter(d=>d.startsWith('M'))]]){
-  const g=document.createElement('optgroup');g.label=title;for(const d of items)g.append(new Option(d+(Object.hasOwn(lowFAR,d)?' · FAR only':mapOnly.includes(d)?' · map only':''),d));zone.append(g)
- }
- zone.add(new Option('Restore mapped zoning',''));zone.value=s.zone;
- const source=$('.ds-source'),byZone=new Map();for(const r of data.rows)if(!r.part){const d=r.f.properties.ZoneDist1||'Unknown';byZone.set(d,(byZone.get(d)||0)+1)}
- for(const [d,n] of byZone)source.add(new Option(d+' · '+n+' lots',d));$('.ds-group').hidden=!byZone.size;
- let mode='',points=[],editing=-1,hits=[],active=true;
- const overlay=$('.ds-overlay'),form=$('.ds-form'),strict=$('.ds-strict'),tod=$('.ds-tod'),radius=$('.ds-radius'),target=$('.ds-target'),message=$('.ds-message');
- for(const item of ['C1','C2'])for(let i=1;i<=5;i++)overlay.add(new Option(item+'-'+i,item+'-'+i));
+ const $=sel=>root.querySelector(sel),btn=a=>$('[data-action="'+a+'"]'),zone=$('.ds-zone');
+ toolOptions(root,s);zone.add(new Option('Restore mapped zoning',''));zone.value=s.zone;
+ const method=$('.ds-methodSel'),unit=$('.ds-unit'),merge=$('.ds-merge'),concept=$('.ds-concept');
+ let mode='',points=[],editing=-1,hits=[],active=true,pending=null,paused='',painting=null,frame=0;
+ const overlay=$('.ds-overlay'),form=$('.ds-form'),tod=$('.ds-tod'),radius=$('.ds-radius'),target=$('.ds-target'),message=$('.ds-message');
  for(const [k,label] of Object.entries(forms))form.add(new Option(label,k));
  for(const d of targets)target.add(new Option(d,d));
  function sync(){
   if(mode!=='draw'){zone.value=s.zone;overlay.value=s.overlay}
   overlay.disabled=!supports(zone.value);if(overlay.disabled)overlay.value='';
-  form.value=s.form;strict.checked=s.strict;tod.checked=s.tod;radius.value=s.radius;target.value=s.target;
+  form.value=s.form;method.value=s.method;merge.value=s.merge?'yes':'no';concept.checked=s.concept;unit.value=s.unit;tod.checked=s.tod;radius.value=s.radius;target.value=s.target;
   $('.ds-transit').hidden=!s.tod;
   $('.ds-token').textContent=zone.value?'⠿  Drag '+zone.value+(overlay.value?' + '+overlay.value:'')+' onto map':'⠿  Drag to restore mapped zoning';
   const d=zone.value,l=HYZoning.districtLimits(d,overlay.value,'no');
@@ -218,15 +329,38 @@ function mount({host,data,t,adapter,onChange,onSave,onOpen,onClose}){
   const coord=adapter.coord(e);stop();choose(d);assign(coord,$('.ds-scope').value)
  }
  surface.addEventListener('dragover',drag);surface.addEventListener('drop',drop);
- function assign(coord,scope='lot'){
-  const point=t.point(coord),row=data.rows.find(r=>!r.part&&t.booleanPointInPolygon(point,r.f));
-  if(!row){message.textContent='Drop inside a whole lot in the study.';return}
-  if(s.ops.length>=1000){message.textContent='Action limit reached. Save or clear the plan.';return}
+ function pick(coord,scope){
+  const point=t.point(coord),[x,y]=coord,row=data.rows.find(r=>x>=r.box[0]&&x<=r.box[2]&&y>=r.box[1]&&y<=r.box[3]&&t.booleanPointInPolygon(point,r.f));
+  if(!row)return [];
   const current=r=>data.plans.get(r.id)||r.f.properties.ZoneDist1;
-  const ids=data.rows.filter(r=>!r.part&&(scope==='block'?String(r.id).slice(0,6)===String(row.id).slice(0,6):scope==='zone'?current(r)===current(row):r===row)).map(r=>String(r.id));
-  change(data,[...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,ids}]);refresh(true);
-  message.textContent=ids.length+' lot'+(ids.length===1?'':'s')+' updated'+(s.tod?' · TOD preview applied last':'');
+  return (scope==='lot'?[row]:data.rows.filter(r=>scope==='block'?String(r.id).slice(0,6)===String(row.id).slice(0,6):current(r)===current(row))).map(r=>String(r.id));
  }
+ function assign(coord,scope){
+  const ids=pick(coord,scope);
+  if(!ids.length){message.textContent='Drop on a study lot. Use Draw to add a new area.';return}
+  act([...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,ids}])
+ }
+ function stroke(e){
+  if(!painting)return;
+  const ids=pick(adapter.coord(e),$('.ds-scope').value);
+  const last=painting.ids.length;
+  for(const id of ids)if(!painting.ids.includes(id))painting.ids.push(id);
+  if(painting.ids.length===last)return;
+  if(!last)change(data,[...s.ops,painting]);
+  if(!frame)frame=requestAnimationFrame(()=>{frame=0;refresh(true)});
+ }
+ function down(e){
+  if(mode!=='paint'||e.button!==0||s.ops.length>=1000||e.target.closest('.leaflet-control,.maplibregl-ctrl,.leaflet-marker-icon'))return;
+  e.preventDefault();e.stopImmediatePropagation();surface.setPointerCapture(e.pointerId);
+  painting={kind:'lots',zone:s.zone,overlay:s.overlay,ids:[]};stroke(e);
+ }
+ function up(){
+  if(!painting)return;
+  message.textContent=painting.ids.length?painting.ids.length+' lots brushed. Drag again or press H to pan.':'Brush over a study lot or draw a new area.';
+  painting=null;
+ }
+ const events=new AbortController();
+ for(const [k,fn] of Object.entries({pointerdown:down,pointermove:stroke,pointerup:up,pointercancel:up,lostpointercapture:up}))surface.addEventListener(k,fn,{capture:true,signal:events.signal});
  async function transit(){
   lookup?.abort();s.tod=tod.checked;loading=false;
   if(!s.tod||s.stations.length){refresh(true);return}
@@ -239,72 +373,132 @@ function mount({host,data,t,adapter,onChange,onSave,onOpen,onClose}){
   if(active&&!controller.signal.aborted){loading=false;refresh(true)}
  }
  tod.onchange=transit;
- for(const [control,key] of [[form,'form'],[radius,'radius'],[target,'target'],[strict,'strict']])control.onchange=()=>{
-  s[key]=control===radius?Number(control.value):control===strict?control.checked:control.value;refresh(true)
+ for(const [control,key] of [[form,'form'],[radius,'radius'],[target,'target'],[merge,'merge'],[concept,'concept']])control.onchange=()=>{
+  s[key]=control===radius?Number(control.value):control===merge?control.value==='yes':control===concept?control.checked:control.value;
+  message.textContent=s.merge?'Hypothetical assemblage · adjacent lots with matching zoning.':'';
+  refresh(true);
  };
+ method.onchange=()=>{s.method=method.value;message.textContent='Selection applies to the next shape, Fill study or Replace last.'};
+ unit.oninput=()=>{if(unit.valueAsNumber>=200&&unit.valueAsNumber<=5000){s.unit=unit.valueAsNumber;metrics();adapter.units?.();}};
+ unit.onchange=()=>{unit.value=s.unit;onChange?.(true)};
  zone.onchange=()=>choose(zone.value);overlay.onchange=()=>choose(zone.value);
  function setMode(next){
-  mode=next;btn('reset').disabled=!s.ops.length&&!s.tod&&mode!=='draw';root.dataset.mode=mode;btn('draw').setAttribute('aria-pressed',String(mode==='draw'));btn('paint').setAttribute('aria-pressed',String(mode==='paint'));btn('paint').textContent=mode==='paint'?'Done painting':'Paint lots';
-  $('.ds-edit').hidden=mode!=='draw';adapter.mode(mode);if(mode!=='draw')adapter.draft([],()=>{});
+  up();mode=next;root.dataset.mode=mode;
+  for(const a of ['paint','draw','pan'])btn(a).setAttribute('aria-pressed',String((mode||'pan')===a));
+  $('.ds-edit').hidden=mode!=='draw'&&!points.length;adapter.mode(mode);
+  if(!points.length)adapter.draft([],()=>{});
+  if(mode==='draw')draft();
  }
- function draft(){adapter.draft(points,(i,p)=>{points[i]=p;draft()});$('.ds-draft-status').textContent=points.length+' corners · '+(points.length<3?'click to add corners':'drag corners to refine; Finish when ready');btn('finish').disabled=points.length<3;btn('vertex').disabled=!points.length;}
+ function draft(){
+  adapter.draft(points,(i,p)=>{points[i]=p;draft()});
+  $('.ds-draft-status').textContent=points.length+' points · '+(points.length<3?'click to add corners':'drag to adjust, Enter to apply');
+  btn('finish').disabled=points.length<3||!!pending;btn('vertex').disabled=!points.length||!!pending;
+ }
  function startDraw(i=-1){
-  editing=i;points=i<0?[]:copy(s.ops[i].points);if(i>=0){zone.value=s.ops[i].zone;overlay.value=s.ops[i].overlay||''}
-  setMode('draw');sync();draft();
+  if(i>=0){editing=i;points=copy(s.ops[i].points);s.method=s.ops[i].method||'snap';choose(s.ops[i].zone,s.ops[i].overlay||'')}
+  setMode('draw');message.textContent='';
  }
- function stop(){setMode('');points=[];editing=-1;sync()}
- function act(ops){change(data,ops);stop();refresh(true)}
+ function stop(){pending?.abort();pending=null;points=[];editing=-1;setMode('');sync()}
+ function act(ops){
+  if(ops.length>1000){message.textContent='Save or clear before adding more actions.';return}
+  message.textContent='';change(data,ops);stop();refresh(true);
+ }
+ async function finish(){
+  if(pending)return;
+  const op={kind:'polygon',zone:zone.value,overlay:overlay.value,method:s.method,points:copy(points)};
+  try{
+   const p=polygon(t,points);
+   if(t.difference(fc([p,data.poly]))){
+    const ac=pending=new AbortController();message.textContent='Adding lots and checking zoning…';draft();
+    await window.areaWorkspace.extend(data,p,ac.signal);
+    if(!active||ac.signal.aborted)return;
+    pending=null;
+   }
+   const ops=s.ops.slice(),index=editing<0?ops.length:editing;
+   ops[index]=op;act(ops);
+   if(!hits[index])message.textContent='No qualifying lots. Try Snap to lots or adjust the corners.';
+   if(s.tod&&!s.stations.length)transit();
+  }catch(err){if(!active||!pending&&mode!=='draw')return;pending=null;draft();message.textContent=err.message||'Check the boundary and retry.'}
+ }
+ function metrics(){
+  const {rows,sf,units,delta,unknown}=estimate(data);
+  const k=root.querySelectorAll('.ds-kpi b');
+  k[0].textContent=fmt(units)+(unknown?'*':'');k[1].textContent=delta>0?'+'+fmt(delta):fmt(delta);
+  const modeled=data.audit&&[...data.audit.values()].filter(v=>v.sf&&!v.sketch);
+  k[2].textContent=modeled?.length?fmt(Math.floor(modeled.reduce((a,v)=>a+v.sf,0)/s.unit)):'—';
+  $('.ds-count').textContent=data.assigned.size+' of '+data.rows.length+' lots assigned';
+  const total=key=>rows.reduce((a,r)=>a+(r[key]??0),0);
+  $('.ds-summary').textContent=!rows.length?'Draw a shape or fill the study to start.':(unknown===rows.length?'No residential model':fmt(sf)+' sf residential ZFA')+' · '+fmt(total('commercial_zfa_sf'))+' sf commercial (separate)'+(unknown?' · * '+unknown+' unknown':'')+(data.sites.some(r=>r.split)?' · Split portions only':'')+' · Full redevelopment. 3D excludes amber sketches.';
+  if(data.errors||data.partial||data.skipped)$('.ds-summary').textContent+=' Incomplete geometry or inventory.';
+ }
  function refresh(notify=false){
-  if(notify)data.audit=null;hits=derive(data,t);sync();adapter.plans(data);
-  $('.ds-count').textContent=data.plans.size.toLocaleString()+' assigned / '+data.rows.filter(r=>!r.part).length.toLocaleString()+' whole lots';
-  btn('draw').disabled=s.ops.length>=1000;btn('paint').disabled=s.ops.length>=1000;btn('undo').disabled=!s.undo.length;btn('redo').disabled=!s.redo.length;btn('reset').disabled=!s.ops.length&&!s.tod&&mode!=='draw';btn('all').disabled=s.ops.length>=1000||!data.rows.some(r=>!r.part);btn('group').disabled=s.ops.length>=1000||!source.options.length;
-  let group=new Map();for(const d of data.plans.values())group.set(d,(group.get(d)||0)+1);
-  const list=$('.ds-ops');list.replaceChildren();
-  if(group.size){const legend=document.createElement('div');legend.className='ds-legend';for(const [d,n] of group){const tag=document.createElement('button');tag.onclick=()=>choose(d);token(tag,()=>d);tag.style.setProperty('--ink',data.colors.get(d));tag.textContent=d+' · '+n;legend.append(tag)}list.append(legend)}
-  if(s.ops.length){
-   const details=document.createElement('details');details.open=false;const title=document.createElement('summary');title.textContent='District actions ('+s.ops.length+')';details.append(title);
-   s.ops.forEach((op,i)=>{const row=document.createElement('div');row.className='ds-op';const label=document.createElement('span');label.textContent=(op.zone||'Mapped')+(op.overlay?' / '+op.overlay:'')+' · '+(op.kind==='polygon'?'Shape':'Lots')+' · '+hits[i];row.append(label);
-    const edit=document.createElement('button');edit.textContent='Edit';edit.hidden=op.kind!=='polygon';edit.onclick=()=>startDraw(i);row.append(edit);
-    const remove=document.createElement('button');remove.textContent='×';remove.title='Remove district action '+(i+1);remove.onclick=()=>act(s.ops.filter((_,j)=>i!==j));row.append(remove);details.append(row)});
-   list.append(details)
+  if(notify)data.audit=null;
+  hits=derive(data,t);sync();adapter.plans(data);metrics();
+  btn('undo').disabled=!s.undo.length;btn('redo').disabled=!s.redo.length;
+  btn('reset').disabled=!s.ops.length&&!s.tod;btn('last').disabled=!s.ops.length;
+  for(const a of ['csv','geo'])btn(a).disabled=!data.plans.size;
+  const list=$('.ds-ops'),expanded=list.querySelector('details')?.open;list.replaceChildren();
+  const group=new Map();for(const d of data.plans.values())group.set(d,(group.get(d)||0)+1);
+  const legend=document.createElement('div');legend.className='ds-legend';
+  for(const [d,n] of group){
+   const tag=document.createElement('button');tag.onclick=()=>choose(d);token(tag,()=>d);tag.style.setProperty('--ink',data.colors.get(d));tag.textContent=d+' · '+n;legend.append(tag)
   }
-  const rows=records(data),total=rows.reduce((n,r)=>n+(r.residential_zfa_sf??0),0),reviews=rows.filter(r=>r.review).length,unknown=rows.filter(r=>r.residential_zfa_sf===null).length;
-  const summary=$('.ds-summary');summary.replaceChildren();
-  const main=document.createElement('strong');main.textContent=rows.length&&unknown===rows.length?'Residential capacity unavailable':rows.length?fmt(total)+' sf residential ZFA ceiling'+(unknown?' (known lots only)':''):'Draw a district or choose Paint lots.';summary.append(main);
-  if(rows.length){const grid=document.createElement('div');grid.className='ds-metrics';const comparable=rows.filter(r=>r.delta_residential_zfa_sf!==null);if(comparable.length){const n=comparable.reduce((sum,r)=>sum+r.delta_residential_zfa_sf,0),delta=document.createElement('strong');delta.className='ds-delta';delta.textContent=(n>=0?'+':'')+fmt(n)+' sf vs mapped · '+comparable.length+' comparable lots';grid.append(delta)}for(const [key,label] of [['commercial_zfa_sf','Commercial'],['industrial_zfa_sf','Industrial'],['facility_zfa_sf','Community facility']]){const known=rows.filter(r=>r[key]!=null),el=document.createElement('div');el.textContent=label+' · '+(known.length?fmt(known.reduce((a,r)=>a+r[key],0))+' sf':'—');if(known.length!==rows.length)el.textContent+='*';grid.append(el)}summary.append(grid)}
-  const note=document.createElement('small');note.textContent=rows.length?reviews+' review flags · '+unknown+' unresolved residential ceiling · separate use ceilings, not additive; * incomplete'+(data.partial||data.skipped?' · Incomplete inventory':''):'Choose a district, then draw a polygon over the lots to assign.';summary.append(note);
-  for(const a of ['csv','geo'])btn(a).disabled=!rows.length;btn('save').hidden=!onSave;
+  if(group.size)list.append(legend);
+  if(s.ops.length){
+   const details=document.createElement('details');details.open=!!expanded;const title=document.createElement('summary');title.textContent='Edit boundaries & strokes ('+s.ops.length+')';details.append(title);
+   s.ops.forEach((op,i)=>{
+    const row=document.createElement('div');row.className='ds-op';
+    const label=document.createElement('span');label.textContent=(op.zone||'Mapped')+(op.overlay?' / '+op.overlay:'')+' · '+hits[i]+' lots';row.append(label);
+    const apply=document.createElement('button');apply.textContent='Replace';apply.title='Use selected zoning';apply.onclick=()=>replace(i);row.append(apply);
+    if(op.kind==='polygon'){const edit=document.createElement('button');edit.textContent='Edit';edit.onclick=()=>startDraw(i);row.append(edit)}
+    const remove=document.createElement('button');remove.textContent='×';remove.title='Remove action '+(i+1);remove.onclick=()=>act(s.ops.filter((_,j)=>i!==j));row.append(remove);details.append(row)
+   });list.append(details)
+  }
+  if(s.ops.length&&!data.plans.size&&!s.tod)message.textContent='No assigned lots. Choose Snap to lots and Replace last.';
   if(notify)onChange?.();
  }
- 
+ function replace(i){act(s.ops.map((op,j)=>i!==j?op:{...op,zone:s.zone,overlay:s.overlay,method:op.kind==='polygon'||op.method?s.method:undefined}))}
  root.addEventListener('click',e=>{
   const a=e.target.closest('button[data-action]')?.dataset.action;if(!a)return;
-  if(a==='draw'){if(mode==='draw')stop();else startDraw();return}
-  if(a==='paint'){const was=mode==='paint';stop();if(!was)setMode('paint');return}
+  if(a==='draw'){startDraw();return}
+  if(a==='pan'){setMode('');return}
+  if(a==='paint'){stop();setMode('paint');message.textContent='Drag across study lots. Press H to pan.';return}
   if(a==='cancel'){stop();return}
   if(a==='vertex'){points.pop();draft();return}
-  if(a==='finish'){try{polygon(t,points);const op={kind:'polygon',zone:zone.value,overlay:overlay.value,points:copy(points)},ops=s.ops.slice();if(editing<0)ops.push(op);else ops[editing]=op;act(ops)}catch(err){$('.ds-draft-status').textContent=err.message}return}
+  if(a==='finish'){finish();return}
+  if(a==='last'){replace(s.ops.length-1);return}
   if(a==='undo'||a==='redo'){message.textContent='';stop();history(data,a==='redo');refresh(true);return}
-  if(a==='all'){message.textContent='';act([...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,ids:data.rows.filter(r=>!r.part).map(r=>String(r.id))}]);return}
-  if(a==='group'){act([...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,ids:data.rows.filter(r=>!r.part&&(r.f.properties.ZoneDist1||'Unknown')===source.value).map(r=>String(r.id))}]);return}
-  if(a==='reset'){lookup?.abort();s.tod=false;loading=false;message.textContent='Plan cleared. Study boundary retained.';act([]);return}
+  if(a==='all'){act([...s.ops,{kind:'lots',zone:s.zone,overlay:s.overlay,method:s.method,ids:data.rows.filter(r=>s.method!=='inside'||!r.part).map(r=>String(r.id))}]);return}
+  if(a==='reset'){lookup?.abort();s.tod=false;loading=false;act([]);return}
   if(a==='save'){onSave?.();return}
   const rec=records(data);if(!rec.length)return;
   if(a==='csv')studyDownload('csv',studyCSV(rec),'text/csv;charset=utf-8');
-  if(a==='geo'){const index=new Map(rec.map(r=>[r.bbl,r]));const features=data.rows.filter(r=>index.has(String(r.id))).map(r=>t.feature(r.f.geometry,index.get(String(r.id))));studyDownload('geojson',JSON.stringify(fc(features)),'application/geo+json')}
+  if(a==='geo')studyDownload('geojson',JSON.stringify(fc(data.sites.map((r,i)=>t.feature(r.f.geometry,rec[i])))),'application/geo+json');
  });
  function click(coord){
-  if(mode==='draw'){if(points.length>=3&&t.distance(points[0],coord,{units:'feet'})<4){btn('finish').click();return true}if(points.length<500&&!points.some(p=>p[0]===coord[0]&&p[1]===coord[1])){points.push(coord);draft()}return true}
-  if(mode==='paint'){assign(coord,$('.ds-scope').value);return true}return false;
+  if(mode==='draw'&&!pending){if(points.length>=3&&t.distance(points[0],coord,{units:'feet'})<4){finish();return true}if(points.length<500&&!points.some(p=>p[0]===coord[0]&&p[1]===coord[1])){points.push(coord);draft()}return true}
+  return mode==='paint';
  }
- const key=e=>{if(!active||!root.getClientRects().length||document.querySelector('dialog[open]')&&!root.closest('dialog'))return;
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!e.target.closest('input,select,textarea')){e.preventDefault();btn(mode==='draw'?'vertex':e.shiftKey?'redo':'undo').click();return}
-  if(!mode||e.target.closest('input,select,textarea'))return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();stop()}else if(e.key==='Enter'&&mode==='draw'&&points.length>=3){e.preventDefault();btn('finish').click()}};
- document.addEventListener('keydown',key,true);
- adapter.attach(click);
- refresh();if(s.tod&&!s.stations.length)transit();
- return {refresh:()=>refresh(false),pause:()=>stop(),destroy:()=>{active=false;lookup?.abort();surface.removeEventListener('dragover',drag);surface.removeEventListener('drop',drop);stop();adapter.detach();document.removeEventListener('keydown',key,true);root.remove()}};
+ function resume(){if(paused){const next=paused;paused='';setMode(next)}}
+ const key=e=>{
+  if(!active||!root.getClientRects().length||document.querySelector('dialog[open]')&&!root.closest('dialog')||e.target.closest('input,select,textarea,[contenteditable]'))return;
+  const k=e.key.toLowerCase();
+  if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();btn(mode==='draw'?'vertex':e.shiftKey?'redo':'undo').click();return}
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  if(k===' '&&mode){e.preventDefault();paused=mode;setMode('');return}
+  if(k==='d'||k==='h'||k==='b'){e.preventDefault();btn(({d:'draw',h:'pan',b:'paint'})[k]).click();return}
+  if(!mode&&!points.length)return;
+  if(k==='escape'){e.preventDefault();e.stopImmediatePropagation();stop()}
+  if(k==='enter'&&mode==='draw'&&points.length>=3){e.preventDefault();e.stopImmediatePropagation();finish()}
+ };
+ document.addEventListener('keydown',key,{capture:true,signal:events.signal});
+ document.addEventListener('keyup',e=>{if(e.key===' ')resume()},{signal:events.signal});
+ window.addEventListener('blur',resume,{signal:events.signal});
+ adapter.attach(click);refresh();setMode('');
+ if(data.draftStroke){({points,editing,mode}=data.draftStroke);delete data.draftStroke;setMode(mode);if(points.length)draft()}
+ if(s.tod&&!s.stations.length)transit();
+ return {refresh:()=>refresh(false),metrics,pause:()=>stop(),stash:()=>{data.draftStroke={points:copy(points),editing,mode};stop()},restore:()=>{if(data.draftStroke){({points,editing,mode}=data.draftStroke);delete data.draftStroke;setMode(mode);if(points.length)draft()}},destroy:()=>{active=false;lookup?.abort();events.abort();cancelAnimationFrame(frame);surface.removeEventListener('dragover',drag);surface.removeEventListener('drop',drop);stop();adapter.detach();root.remove()}};
 }
-return {fitSite,fetchStops,districts,polygon,state,restore,snapshot,derive,records,change,history,mount};
+return {starter,jobs,estimate,fitSite,fetchStops,districts,polygon,state,restore,snapshot,derive,records,change,history,mount};
 })();
 if(typeof module!=='undefined')module.exports=HYDistrictStudio;
